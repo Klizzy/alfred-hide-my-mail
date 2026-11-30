@@ -27,6 +27,11 @@ Fixed the AppleScript GUI automation to work with macOS Sequoia 15.x, which chan
 
 Resolves [#4](https://github.com/Klizzy/alfred-hide-my-mail/issues/4). Thanks to [@DrBones](https://github.com/DrBones) for identifying the required changes and sharing a working fix.
 
+## v1.1
+
+- The script no longer depends on the system language (the separate German script was removed)
+- Fixed issues when starting the workflow
+
 ## v1.0
 
 - Initial release with macOS Sonoma 14.1+ support
