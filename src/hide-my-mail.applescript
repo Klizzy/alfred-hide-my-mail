@@ -1,17 +1,36 @@
 #!/usr/bin/osascript
--- Hide My Mail for Alfred — v2.0
--- Creates an iCloud "Hide My Email" address with the given label and copies it to the clipboard.
--- Both macOS Sequoia (15.x) and Tahoe (26.x) open the iCloud pane directly and find the Hide My Email card by its
--- accessibility identifier (NAVIGATION below); the sheet steps are each version's proven sequence.
+-- Hide My Mail for Alfred - v2.1
+-- Two modes. Both start by quitting System Settings and opening the Hide My Email sheet (NAVIGATION below):
+--   create  Alfred keyword `hide`. Creates an iCloud "Hide My Email" address with the given label and copies it to
+--           the clipboard; the sheet steps are each version's proven sequence.
+--   view    Alfred keyword `hide-view`. Leaves the sheet open and, with a query, types it into the sheet's search
+--           field, which filters the address list. Quits System Settings gracefully only: when it does not quit,
+--           the run stops and asks the user to close it, so nothing open in it is lost.
+-- How the sheet is opened depends on the macOS version (openHideMyEmailSheet):
+--   macOS 27 and later   the System Settings deep link in the hide_my_email_url workflow variable. On 27.2,
+--                        `reveal pane` reports "ok" but stays on General, and the sidebar has no iCloud row.
+--   Sequoia 15, Tahoe 26 the iCloud pane, then the Hide My Email card by its accessibility identifier.
 --
--- Usage:  osascript src/hide-my-mail.applescript "My Label"
---         osascript src/hide-my-mail.applescript --selftest | --version
+-- Alfred runs both keywords through this one External Script (one GUI driver, run sequentially by Alfred) and
+-- passes the mode in the hide_my_email_mode variable; argv then holds only the query.
+--
+-- Usage:  osascript src/hide-my-mail.applescript "My Label"            (create; same as --create "My Label")
+--         osascript src/hide-my-mail.applescript --view ["query"]
+--         osascript src/hide-my-mail.applescript --selftest | --version | --help
 
-property kVersion : "2.0"
+property kVersion : "2.1"
 property kMaxTicks : 100 -- 100 x 0.1 s = 10 s per wait
 property kPressWaitTicks : 30 -- 3 s after a press before it counts as lost and is repeated
 property kMaxPresses : 3 -- presses per button; 3 x 3 s stays within the old 10 s wait
 property kIssuesUrl : "https://github.com/Klizzy/alfred-hide-my-mail/issues"
+property kDiagnosisFile : "~/Desktop/hide-my-mail-diagnosis.txt"
+property kModeVariable : "hide_my_email_mode" -- set by Alfred's Arg and Vars step: "create" (hide) or "view" (hide-view)
+property kLinkVariable : "hide_my_email_url" -- workflow configuration: the deep link used on macOS 27 and later
+property kDeepLinkFromMajor : 27 -- first macOS major version that opens the sheet by the deep link
+-- Declared here, above every handler: a handler that sets a name before its property declaration makes it local.
+property linkUrl : "" -- set by prepareRun() from resolveLink()
+property captureCount : 0 -- captureDiagnosis calls in this run; the self-test checks it
+property captureSkipped : false -- set by the self-test, so no check can overwrite the diagnosis file
 
 -- Button names in every supported language; the first match wins, so no locale detection is needed.
 -- en/de: verified by the maintainer on Sequoia. fr/es: Apple support pages, not verified on a live system.
@@ -21,8 +40,50 @@ property kCopyNames : {"Copy Address", "Adresse kopieren", "Copier l'adresse", "
 property kDoneNames : {"Done", "Fertig", "Terminé", "OK", "Listo"}
 
 ----------------------------------------------------------------------
--- NAVIGATION — iCloud pane and Hide My Email card, both branches
+-- DEEP LINK (macOS 27 and later) - read from the workflow configuration, never hard-coded here
 ----------------------------------------------------------------------
+
+-- To change the link, edit "Hide My Email link" under Configure Workflow in Alfred, or its default in info.plist.
+-- Where the link comes from; the first one set wins:
+--   1. the environment variable Alfred exports from the workflow configuration (every run from Alfred);
+--   2. the value Configure Workflow saved in prefs.plist (a terminal run after the link was edited in Alfred);
+--   3. the default of the userconfigurationconfig entry in info.plist (a terminal run otherwise).
+-- Returns {link, where it came from}; the link is "" when none of the three has one.
+on resolveLink()
+	set v to my trimText(system attribute kLinkVariable)
+	if v is not "" then return {v, "Alfred workflow configuration"}
+	set wfDir to my workflowDir()
+	set v to my trimText(my plistValue(wfDir & "/prefs.plist", kLinkVariable))
+	if v is not "" then return {v, "prefs.plist"}
+	set v to my trimText(my configDefault(wfDir & "/info.plist", kLinkVariable))
+	if v is not "" then return {v, "info.plist default"}
+	return {"", "nowhere"}
+end resolveLink
+
+-- One plutil read of a key path ("a.0.b"); "" when the file or the key is missing. Never throws.
+on plistValue(plistPath, keyPath)
+	try
+		return do shell script "/usr/bin/plutil -extract " & quoted form of keyPath & " raw -o - " & quoted form of plistPath
+	end try
+	return ""
+end plistValue
+
+-- The default value of the userconfigurationconfig entry whose variable is varName; "" when there is none.
+on configDefault(infoPath, varName)
+	repeat with i from 0 to 49
+		set entryPath to "userconfigurationconfig." & i
+		set v to my plistValue(infoPath, entryPath & ".variable")
+		if v is "" then return "" -- past the last entry
+		if v is varName then return my plistValue(infoPath, entryPath & ".config.default")
+	end repeat
+	return ""
+end configDefault
+
+----------------------------------------------------------------------
+-- NAVIGATION - open the Hide My Email sheet: deep link (27+) or iCloud pane and card (15, 26)
+----------------------------------------------------------------------
+
+property kLinkWaitTicks : 50 -- 5 s for the sheet after the window is up, before the link is opened once more
 
 property kICloudPaneId : "com.apple.systempreferences.AppleIDSettings:icloud"
 property kTilePrefix : "six-pack-card-"
@@ -33,7 +94,7 @@ property kHideMyEmailTileIds : {"six-pack-card-Hide My Email", "six-pack-card-E�
 property kSettleTicks : 10 -- the card count must be unchanged for 10 x 0.1 s before guessing by sheet shape
 property kProbeNodes : 12 -- containers the sheet-text probe may visit (4 batched reads each)
 property navLog : {}
-property navStart : missing value -- set by createAddress; nav lines then carry [+Ns]
+property navStart : missing value -- set by prepareRun; nav lines then carry [+Ns]
 
 -- One line per navigation step, kept in memory; on failure it goes into the diagnosis file, on success it is dropped.
 on navNote(msg)
@@ -54,6 +115,72 @@ on waitTick(i, stepName)
 	if i ≥ kMaxTicks then error "Timeout waiting for " & stepName
 	delay 0.1
 end waitTick
+
+-- Pure: true when this macOS version opens the sheet by the deep link (kDeepLinkFromMajor and later).
+on usesDeepLink(major)
+	return major ≥ kDeepLinkFromMajor
+end usesDeepLink
+
+-- Opens the Hide My Email sheet by this macOS version's path and returns once it is verified on screen.
+-- Call it with System Settings quit. Errors (with the step) when the sheet does not open.
+on openHideMyEmailSheet(major)
+	if my usesDeepLink(major) then
+		my navNote("macOS " & major & ": deep link")
+		my openSheetByLink()
+	else
+		set contentGroupIndex to my contentGroupIndexFor(major)
+		my navNote("macOS " & major & ": iCloud pane and Hide My Email card")
+		my launchSystemSettings()
+		my openICloudPane(contentGroupIndex)
+		-- `click` works on Sequoia; Tahoe cards ignore it and need AXPress (PR #6).
+		my pressHideMyEmailTile(contentGroupIndex, major ≥ 26)
+	end if
+end openHideMyEmailSheet
+
+-- macOS 27 and later: open the sheet through linkUrl and wait until it is on screen. With System Settings quit,
+-- the link launches it straight onto the sheet. A cold start can drop the link and show the last pane instead,
+-- so when no sheet at all is up after kLinkWaitTicks the link is opened once more. A sheet that is up but not
+-- recognised yet is waited for instead.
+on openSheetByLink()
+	my openLink(1)
+	-- try: right after launch System Events may not know the process yet (-1728); keep polling instead of failing.
+	set haveWindow to false
+	repeat with i from 1 to kMaxTicks
+		try
+			tell application "System Events" to tell application process "System Settings"
+				set haveWindow to (exists window 1)
+			end tell
+		end try
+		if haveWindow then exit repeat
+		my waitTick(i, "System Settings window")
+	end repeat
+	my navNote("window: " & my windowTitle())
+	if my waitForHideMyEmailSheet(kLinkWaitTicks) then
+		my navNote("Hide My Email sheet open")
+		return
+	end if
+	if my sheetOpening() then
+		my navNote("a sheet is up but does not look like Hide My Email yet; waiting")
+	else
+		my navNote("no sheet after " & (kLinkWaitTicks / 10) & " s (window: " & my windowTitle() & "); opening the link again")
+		my openLink(2)
+	end if
+	if my waitForHideMyEmailSheet(kMaxTicks) then
+		my navNote("Hide My Email sheet open")
+		return
+	end if
+	my navNote("no Hide My Email sheet: window: " & my windowTitle() & "; sheet open: " & (my anySheetOpen() as text) & "; sheet text: " & my sheetFirstText())
+	error "Timeout waiting for Hide My Email sheet after opening the Hide My Email link (window: " & my windowTitle() & ")"
+end openSheetByLink
+
+on openLink(attempt)
+	try
+		do shell script "/usr/bin/open " & quoted form of linkUrl
+		my navNote("open Hide My Email link (attempt " & attempt & "): ok")
+	on error e
+		my navNote("open Hide My Email link (attempt " & attempt & "): FAILED (" & e & ")")
+	end try
+end openLink
 
 -- Content column of the System Settings split view: Sequoia 15 hosts it in group 2, Tahoe 26 in group 3.
 on contentGroupIndexFor(major)
@@ -300,8 +427,9 @@ on anySheetOpen()
 	return false
 end anySheetOpen
 
--- Pass 1 only: anySheetOpen, except that a probe that runs out of its 2 s (-1712, System Settings busy right
--- after a press) counts as a sheet on its way — a busy app is waited for, never pressed again.
+-- Card pass 1 and the deep link: anySheetOpen, except that a probe that runs out of its 2 s (-1712, System
+-- Settings busy right after a press or the link) counts as a sheet on its way - a busy app is waited for, never
+-- pressed again or sent the link again.
 -- Other errors (process not there, -1728) stay false.
 on sheetOpening()
 	try
@@ -432,32 +560,98 @@ on failHideMyEmailSheet(aid, presses)
 end failHideMyEmailSheet
 
 on run argv
-	if (count of argv) > 0 then
-		if (item 1 of argv) is "--selftest" then return my runSelfTest()
-		if (item 1 of argv) is "--version" then return kVersion
-	end if
-	if (count of argv) is 0 or ((item 1 of argv) as text) is "" then return "Failed: no label given. Type a label after the keyword, for example: hide newsletter"
-	return my createAddress((item 1 of argv) as text)
+	set parsed to my parseArgs(argv, system attribute kModeVariable)
+	set runMode to item 1 of parsed
+	if runMode is "selftest" then return my runSelfTest()
+	if runMode is "version" then return kVersion
+	if runMode is "help" then return my usageText()
+	if runMode is "view" then return my viewAddresses(item 2 of parsed)
+	if (item 2 of parsed) is "" then return "Failed: no label given. Type a label after the keyword, for example: hide newsletter"
+	return my createAddress(item 2 of parsed)
 end run
+
+-- Pure: argv and the hide_my_email_mode variable -> {mode, text}. Modes: create, view, selftest, version, help.
+-- From Alfred the variable is "create" or "view" and argv holds only the query, so a label that starts with "--"
+-- is still a label. From a terminal the variable is unset and the first argument decides; anything that is not a
+-- flag is a label to create (the v2.0 form). The view query is trimmed; the label is kept as typed.
+on parseArgs(argv, alfredMode)
+	set arg1 to ""
+	if (count of argv) > 0 then set arg1 to (item 1 of argv) as text
+	if alfredMode is "view" then return {"view", my trimText(arg1)}
+	if alfredMode is "create" then return {"create", arg1}
+	set arg2 to ""
+	if (count of argv) > 1 then set arg2 to (item 2 of argv) as text
+	if arg1 is "--selftest" then return {"selftest", ""}
+	if arg1 is "--version" then return {"version", ""}
+	if arg1 is "--help" or arg1 is "-h" then return {"help", ""}
+	if arg1 is "--view" then return {"view", my trimText(arg2)}
+	if arg1 is "--create" then return {"create", arg2}
+	return {"create", arg1}
+end parseArgs
+
+on usageText()
+	return "Hide My Mail for Alfred - v" & kVersion & "
+Creates an iCloud Hide My Email address, or opens your addresses and searches them, in System Settings.
+
+Usage:
+  osascript src/hide-my-mail.applescript <label>           create an address with that label and copy it
+  osascript src/hide-my-mail.applescript --create <label>  the same
+  osascript src/hide-my-mail.applescript --view [query]    open Hide My Email and search it for the query
+  osascript src/hide-my-mail.applescript --selftest        headless checks, no GUI
+  osascript src/hide-my-mail.applescript --version | --help
+
+Alfred keywords: hide <label> creates; hide-view [query] opens and searches.
+
+macOS 27 and later open Hide My Email through the " & kLinkVariable & " workflow variable (Alfred Preferences >
+Workflows > Hide My Mail > Configure Workflow > Hide My Email link). A terminal run reads it from prefs.plist, else
+from info.plist.
+
+Output: one line for the notification. On a failure the System Settings layout is written to " & kDiagnosisFile & "."
+end usageText
 
 ----------------------------------------------------------------------
 -- MAIN FLOW
 ----------------------------------------------------------------------
 
-on createAddress(labelText)
-	set major to my majorVersion()
-	set branchName to my branchForMajor(major)
-	if branchName is "unsupported" then
+-- Shared start of both modes: macOS check, deep link (27 and later only), fresh navigation log. Returns "" when
+-- ready, else the Failed: line for the notification.
+on prepareRun(major)
+	if my branchForMajor(major) is "unsupported" then
 		return "Failed: Hide My Mail v" & kVersion & " needs macOS Sequoia 15 or later (this Mac runs macOS " & major & "). On macOS Sonoma 14, use release v.1.1."
 	end if
+	set navLog to {}
+	set navStart to current date
+	if not my usesDeepLink(major) then return ""
+	set linkInfo to my resolveLink()
+	set linkUrl to item 1 of linkInfo
+	if linkUrl is "" then
+		return "Failed: no Hide My Email link set. Add it under Alfred Preferences > Workflows > Hide My Mail > Configure Workflow > Hide My Email link."
+	end if
+	my navNote("link from " & (item 2 of linkInfo) & ": " & linkUrl)
+	return ""
+end prepareRun
+
+-- Writes the diagnosis while System Settings is still up and returns the Failed: line that points to it.
+on diagnosisFailure(errMsg)
+	set diagNote to my captureDiagnosis("Failed: " & errMsg & linefeed & "Navigation log:" & linefeed & my navLogText())
+	if diagNote starts with "Diagnosis saved" then
+		return "Failed: " & errMsg & ". " & diagNote & " Check it before you attach it to a GitHub issue: " & kIssuesUrl
+	end if
+	-- No file was written (or only a stale one from an earlier failure): ask for this message instead.
+	return "Failed: " & errMsg & ". " & diagNote & " Please paste this message into a GitHub issue: " & kIssuesUrl
+end diagnosisFailure
+
+on createAddress(labelText)
+	set major to my majorVersion()
+	set notReady to my prepareRun(major)
+	if notReady is not "" then return notReady
+	set branchName to my branchForMajor(major)
 
 	set clipBefore to my clipboardText()
 	set shownAddress to ""
-	set navLog to {}
-	set navStart to current date
 	try
-		my launchSystemSettings()
-		my openICloudPane(my contentGroupIndexFor(major))
+		my quitSystemSettings(true)
+		my openHideMyEmailSheet(major)
 		if branchName is "tahoe" then
 			set shownAddress to my runTahoe(labelText)
 		else
@@ -468,7 +662,7 @@ on createAddress(labelText)
 
 		-- Quit only on the success path: the error path needs System Settings alive for captureDiagnosis().
 		if my looksLikeAddress(clipAfter) and clipAfter is not clipBefore then
-			my quitSystemSettings()
+			my quitSystemSettings(true)
 			return "Created " & clipAfter & " and copied it to your clipboard."
 		end if
 		if shownAddress is not "" then
@@ -476,24 +670,212 @@ on createAddress(labelText)
 		end if
 		error "the flow finished but the clipboard did not change"
 	on error errMsg
-		set diagNote to my captureDiagnosis("Failed: " & errMsg & linefeed & "Navigation log:" & linefeed & my navLogText())
-		my quitSystemSettings()
-		if diagNote starts with "Diagnosis saved" then
-			return "Failed: " & errMsg & ". " & diagNote & " Check it before you attach it to a GitHub issue: " & kIssuesUrl
-		end if
-		-- No file was written (or only a stale one from an earlier failure): ask for this message instead.
-		return "Failed: " & errMsg & ". " & diagNote & " Please paste this message into a GitHub issue: " & kIssuesUrl
+		set failLine to my diagnosisFailure(errMsg)
+		my quitSystemSettings(true)
+		return failLine
 	end try
 end createAddress
 
 ----------------------------------------------------------------------
--- SEQUOIA 15.x — card by identifier (shared), then v1.2's proven sheet sequence (click + positional) with timeouts.
+-- VIEW (hide-view) - open the sheet, leave it open, search it for the query
+----------------------------------------------------------------------
+
+property kFieldNodes : 40 -- containers the search-field lookup may visit (two batched reads each)
+property kFrontTicks : 20 -- 2 s for System Settings to come to the front before the query is typed
+property kNoDescendRoles : {"AXList", "AXTable", "AXOutline", "AXStaticText", "AXHeading", "AXButton", "AXLink", "AXImage"}
+
+on viewAddresses(queryText)
+	set major to my majorVersion()
+	set notReady to my prepareRun(major)
+	if notReady is not "" then return notReady
+	-- Quit first, as in createAddress, but gracefully only: viewing must never kill System Settings and lose a
+	-- sheet or dialog the user has open in it.
+	if not my quitSystemSettings(false) then
+		my navNote("System Settings did not quit when asked; not forcing it")
+		return "Failed: System Settings did not quit. Close it, then try again."
+	end if
+	try
+		my openHideMyEmailSheet(major)
+		if queryText is "" then return "Opened Hide My Email."
+		return my searchSheet(queryText, major)
+	on error errMsg
+		-- System Settings stays open on purpose: on the sheet or not, the user can still look by hand.
+		return my diagnosisFailure(errMsg)
+	end try
+end viewAddresses
+
+-- Types the query into the sheet's search field. On macOS 27.2 the sheet is a web page (AXWebArea): a search
+-- text field sits above a list with one static text per address, and the page filters the list as the field
+-- changes. A missing field fails on 27 and later, where it is verified; on 15 and 26, where no tester has
+-- confirmed a field, the run ends with the sheet open and says so.
+on searchSheet(queryText, major)
+	set fieldTicks to kPressWaitTicks
+	if my usesDeepLink(major) then set fieldTicks to kMaxTicks
+	set searchField to my waitForSearchField(fieldTicks)
+	if searchField is missing value then
+		if my usesDeepLink(major) then error "no search field in the Hide My Email sheet after " & (fieldTicks div 10) & " s"
+		return "Opened Hide My Email, but found no search field for \"" & queryText & "\". Look for it in the list."
+	end if
+	my typeQuery(searchField, queryText)
+	return "Opened Hide My Email and searched for \"" & queryText & "\"."
+end searchSheet
+
+-- Polls findSearchField for up to maxTicks x 0.1 s, by wall clock too, so a slow lookup cannot stretch it.
+-- A view is a cold launch, and hideMyEmailSheetOpen sees the sheet's outer groups before the web page inside them
+-- has drawn its field. The log line says which lookup found it. Returns missing value on timeout.
+on waitForSearchField(maxTicks)
+	set t0 to current date
+	set lookups to 0
+	repeat maxTicks times
+		set lookups to lookups + 1
+		set f to my findSearchField()
+		if f is not missing value then
+			my navNote("search field found (lookup " & lookups & ")")
+			return f
+		end if
+		if ((current date) - t0) > (maxTicks / 10) then exit repeat
+		delay 0.1
+	end repeat
+	my navNote("no search field after " & lookups & " lookup(s)")
+	return missing value
+end waitForSearchField
+
+-- Pure: what the search-field lookup does with a child of role axRole. "found": a text field (AXTextField, or
+-- AXSearchField; the web page's field has no AXSearchField subrole). "skip": a list, table, outline, or leaf, never
+-- entered (the address list alone has hundreds of children, and reading them took over 90 s). "enter": the rest.
+on fieldLookupStep(axRole)
+	if axRole is "AXTextField" or axRole is "AXSearchField" then return "found"
+	if axRole is in kNoDescendRoles then return "skip"
+	return "enter"
+end fieldLookupStep
+
+-- Breadth-first over sheet 1 for its first text field (see fieldLookupStep), at most kFieldNodes containers with
+-- two batched reads each. Returns missing value when there is none. Never throws.
+on findSearchField()
+	set queue to {}
+	try
+		tell application "System Events" to tell application process "System Settings"
+			set queue to {sheet 1 of window 1}
+		end tell
+	end try
+	set visited to 0
+	try
+		repeat while (count of queue) > 0 and visited < kFieldNodes
+			set node to item 1 of queue
+			set queue to rest of queue
+			set visited to visited + 1
+			set kids to {}
+			set rs to {}
+			try
+				with timeout of 2 seconds
+					tell application "System Events"
+						set kids to every UI element of node
+						set rs to role of every UI element of node
+					end tell
+				end timeout
+			end try
+			if (count of rs) is (count of kids) then
+				repeat with i from 1 to (count of kids)
+					set stepKind to my fieldLookupStep(item i of rs)
+					if stepKind is "found" then return item i of kids
+					if stepKind is "enter" then set end of queue to item i of kids
+				end repeat
+			end if
+		end repeat
+	end try
+	return missing value
+end findSearchField
+
+-- Pure: what typeQuery does after the accessibility write. Keys go to the frontmost app and to whatever has focus
+-- there, so none are sent unless System Settings is in front ("not in front") and the field has focus ("no focus"):
+-- a space on a focused button would press it. Both end the run as a failure, because the write alone may leave
+-- the list unfiltered. Otherwise "nudge" (space, then delete) when the write stuck, else "type" the query.
+on typeQueryPlan(wrote, hasFocus, inFront)
+	if not inFront then return "not in front"
+	if not hasFocus then return "no focus"
+	if wrote then return "nudge"
+	return "type"
+end typeQueryPlan
+
+-- Puts the query into the search field, or errors. The accessibility write is safe with any input method; the
+-- space and delete after it (by key code, so the keyboard layout does not matter) turn it into a real key edit,
+-- because the web page's filter may not react to an accessibility write alone. When the write does not stick, the
+-- query is typed instead. See typeQueryPlan for when no key is sent.
+on typeQuery(searchField, queryText)
+	my bringSettingsToFront()
+	delay 0.2
+	set wrote to false
+	set hasFocus to false
+	tell application "System Events"
+		try
+			set focused of searchField to true
+		end try
+		try
+			set value of searchField to queryText
+			set wrote to ((value of searchField) as text) is queryText
+		end try
+		try
+			set hasFocus to (focused of searchField) as boolean
+		end try
+	end tell
+	-- Asked again: focus can move away while the field is written to.
+	set inFront to my bringSettingsToFront()
+	set plan to my typeQueryPlan(wrote, hasFocus, inFront)
+	my navNote("search field: write stuck " & wrote & ", focused " & hasFocus & ", System Settings in front " & inFront & ": " & plan)
+	if plan is "not in front" then error "System Settings was not in front, so the query was not typed"
+	if plan is "no focus" then error "the search field did not take focus, so the list may not be filtered"
+	tell application "System Events"
+		if plan is "nudge" then
+			key code 49 -- space
+			key code 51 -- delete
+		else
+			keystroke queryText
+		end if
+	end tell
+end typeQuery
+
+on settingsFrontmost()
+	try
+		tell application "System Events" to return frontmost of application process "System Settings"
+	end try
+	return false
+end settingsFrontmost
+
+-- Asks for System Settings to come to the front until it is there, for up to kFrontTicks x 0.1 s (wall clock
+-- too). One request and a 0.2 s pause was not enough on a first launch: 1 of 5 cold runs on macOS 27.2 ended
+-- "not in front". Returns whether it is in front; logs how many requests it took when any were needed.
+on bringSettingsToFront()
+	set t0 to current date
+	set requests to 0
+	repeat kFrontTicks times
+		if my settingsFrontmost() then
+			if requests > 0 then my navNote("System Settings in front after " & requests & " request(s)")
+			return true
+		end if
+		set requests to requests + 1
+		my askSettingsToFront()
+		if ((current date) - t0) > (kFrontTicks / 10) then exit repeat
+		delay 0.1
+	end repeat
+	set inFront to my settingsFrontmost()
+	my navNote("System Settings in front after " & requests & " request(s) in " & (kFrontTicks / 10) & " s: " & inFront)
+	return inFront
+end bringSettingsToFront
+
+on askSettingsToFront()
+	try
+		tell application "System Events" to set frontmost of application process "System Settings" to true
+	end try
+end askSettingsToFront
+
+----------------------------------------------------------------------
+-- SEQUOIA 15.x — sheet opened by openHideMyEmailSheet (card by identifier), then v1.2's proven sheet sequence
+-- (click + positional) with timeouts.
 ----------------------------------------------------------------------
 
 on runSequoia(labelText)
 	set shownAddress to ""
-	-- 1+2. Hide My Email card by AXIdentifier; the sheet is open and verified when this returns.
-	my pressHideMyEmailTile(2, false)
+	-- 1+2. The Hide My Email sheet is open and verified: openHideMyEmailSheet ran before this.
 	tell application "System Events"
 		tell application process "System Settings"
 			-- 3. Sheet: Create New Address (by name in any language; v1.2's UI element 5 only after 3 s).
@@ -556,17 +938,16 @@ on runSequoia(labelText)
 end runSequoia
 
 ----------------------------------------------------------------------
--- TAHOE 26.x — card by identifier (shared), then PR #6's sequence (AXPress, named buttons) plus PR #7's
--- sheet-index detection and address scrape. Positional fallback for Create is the main group's button 1
--- (tahoeFirstButton); the other positional fallbacks are v1.2's indices.
+-- TAHOE 26.x and macOS 27 — sheet opened by openHideMyEmailSheet (card on 26, deep link on 27), then PR #6's
+-- sequence (AXPress, named buttons) plus PR #7's sheet-index detection and address scrape. Positional fallback
+-- for Create is the main group's button 1 (tahoeFirstButton); the other positional fallbacks are v1.2's indices.
 ----------------------------------------------------------------------
 
 on runTahoe(labelText)
 	set shownAddress to ""
 	tell application "System Events"
 		tell application process "System Settings"
-			-- 1. Hide My Email card by AXIdentifier (shared; AXPress because Tahoe tiles ignore `click`, PR #6).
-			my pressHideMyEmailTile(3, true)
+			-- 1. The Hide My Email sheet is open and verified: openHideMyEmailSheet ran before this.
 
 			-- 2. Create New Address: by name; after 3 s the main group's first button (untranslated locales).
 			set createBtn to missing value
@@ -666,6 +1047,7 @@ end runTahoe
 ----------------------------------------------------------------------
 
 on runSelfTest()
+	set captureSkipped to true -- no check may overwrite the diagnosis file
 	set report to {}
 	set major to my majorVersion()
 	my check(report, "majorVersion() is a plausible integer", (major ≥ 14 and major ≤ 40))
@@ -673,6 +1055,43 @@ on runSelfTest()
 	my check(report, "branchForMajor(26) is tahoe", my branchForMajor(26) is "tahoe")
 	my check(report, "branchForMajor(27) is tahoe (newest branch for unknown newer versions)", my branchForMajor(27) is "tahoe")
 	my check(report, "branchForMajor(14) is unsupported", my branchForMajor(14) is "unsupported")
+	my check(report, "usesDeepLink: 15 and 26 keep the iCloud pane and card", not my usesDeepLink(15) and not my usesDeepLink(26))
+	my check(report, "usesDeepLink: 27 and newer open the deep link", my usesDeepLink(27) and my usesDeepLink(28))
+	-- Deep link.
+	set linkInfo to my resolveLink()
+	my check(report, "resolveLink finds a System Settings deep link (" & (item 2 of linkInfo) & ")", (item 1 of linkInfo) starts with "x-apple.systempreferences:")
+	my check(report, "info.plist declares the " & kLinkVariable & " workflow variable", (my configDefault(my workflowDir() & "/info.plist", kLinkVariable)) starts with "x-apple.systempreferences:")
+	my check(report, "configDefault of an unknown variable is \"\"", my configDefault(my workflowDir() & "/info.plist", "no_such_variable") is "")
+	my check(report, "plistValue of a missing file is \"\"", my plistValue("/nonexistent/prefs.plist", kLinkVariable) is "")
+	-- Arguments: from a terminal (no mode variable) and from Alfred (mode variable set).
+	my check(report, "parseArgs: a bare label creates (v2.0 form)", my parseArgs({"Shop"}, "") = {"create", "Shop"})
+	my check(report, "parseArgs: --create <label>", my parseArgs({"--create", "Shop"}, "") = {"create", "Shop"})
+	my check(report, "parseArgs: no arguments give an empty label", my parseArgs({}, "") = {"create", ""} and my parseArgs({"--create"}, "") = {"create", ""})
+	my check(report, "parseArgs: --view <query> trims the query", my parseArgs({"--view", "  net flix "}, "") = {"view", "net flix"})
+	my check(report, "parseArgs: --view alone opens the sheet", my parseArgs({"--view"}, "") = {"view", ""})
+	my check(report, "parseArgs: --selftest, --version, --help, and -h", my parseArgs({"--selftest"}, "") = {"selftest", ""} and my parseArgs({"--version"}, "") = {"version", ""} and my parseArgs({"--help"}, "") = {"help", ""} and my parseArgs({"-h"}, "") = {"help", ""})
+	my check(report, "parseArgs from Alfred: hide takes the query as the label, even one that looks like a flag", my parseArgs({"--help"}, "create") = {"create", "--help"} and my parseArgs({}, "create") = {"create", ""})
+	my check(report, "parseArgs from Alfred: hide-view trims the query and ignores flags", my parseArgs({" --view x "}, "view") = {"view", "--view x"} and my parseArgs({}, "view") = {"view", ""})
+	my check(report, "usageText names both modes and the link variable", (my usageText()) contains "--view" and (my usageText()) contains "--create" and (my usageText()) contains kLinkVariable)
+	my check(report, "trimText strips spaces, tabs, and linefeeds", my trimText(" " & tab & "a b" & linefeed) is "a b")
+	my check(report, "trimText of blanks is \"\"", my trimText("   ") is "")
+	-- View search.
+	set t0 to current date
+	set probeField to my findSearchField()
+	my check(report, "findSearchField never throws and returns within its bound", ((current date) - t0) ≤ 5)
+	my check(report, "fieldLookupStep: a text field or search field is the search field", my fieldLookupStep("AXTextField") is "found" and my fieldLookupStep("AXSearchField") is "found")
+	my check(report, "fieldLookupStep: the address list and other lists, tables, and outlines are never entered", my fieldLookupStep("AXList") is "skip" and my fieldLookupStep("AXTable") is "skip" and my fieldLookupStep("AXOutline") is "skip")
+	my check(report, "fieldLookupStep: leaves (static text, button, link) are never entered", my fieldLookupStep("AXStaticText") is "skip" and my fieldLookupStep("AXButton") is "skip" and my fieldLookupStep("AXLink") is "skip")
+	my check(report, "fieldLookupStep: groups, the web area, and scroll areas are entered", my fieldLookupStep("AXGroup") is "enter" and my fieldLookupStep("AXWebArea") is "enter" and my fieldLookupStep("AXScrollArea") is "enter")
+	my check(report, "typeQueryPlan: without focus no keys and no success, even when the write stuck", my typeQueryPlan(true, false, true) is "no focus" and my typeQueryPlan(false, false, true) is "no focus")
+	my check(report, "typeQueryPlan: no keys while System Settings is not in front", my typeQueryPlan(true, true, false) is "not in front")
+	my check(report, "typeQueryPlan: focused, write stuck → nudge; write lost → type", my typeQueryPlan(true, true, true) is "nudge" and my typeQueryPlan(false, true, true) is "type")
+	-- Failure line, with the capture counted and skipped (captureSkipped).
+	set navLog to {"step one"}
+	set navStart to missing value
+	set captureCount to 0
+	set failLine to my diagnosisFailure("boom")
+	my check(report, "diagnosisFailure: one capture and a one-line Failed: with the issue link", captureCount is 1 and failLine starts with "Failed: boom. " and failLine contains kIssuesUrl and failLine does not contain linefeed)
 	my check(report, "contentGroupIndexFor(15) is 2 (Sequoia content column)", my contentGroupIndexFor(15) is 2)
 	my check(report, "contentGroupIndexFor(26) is 3 (Tahoe content column)", my contentGroupIndexFor(26) is 3)
 	my check(report, "contentGroupIndexFor(27) is 3 (newer versions use the newest layout)", my contentGroupIndexFor(27) is 3)
@@ -721,6 +1140,7 @@ on runSelfTest()
 	my check(report, "name tables are non-empty", ((count of kCreateNames) > 0 and (count of kContinueNames) > 0 and (count of kCopyNames) > 0 and (count of kDoneNames) > 0))
 	my check(report, "scriptDir() is a directory", my fileExists(my scriptDir(), "-d"))
 	my check(report, "diagnose.applescript sits next to this script", my fileExists(my scriptDir() & "/diagnose.applescript", "-f"))
+	my check(report, "info.plist sits in workflowDir()", my fileExists(my workflowDir() & "/info.plist", "-f"))
 	my check(report, "clipboardText() returns text", class of (my clipboardText()) is text)
 
 	set fails to 0
@@ -777,6 +1197,26 @@ on scriptDir()
 		return (do shell script "pwd") & "/src"
 	end try
 end scriptDir
+
+-- The workflow folder (holds info.plist and, once the workflow is configured in Alfred, prefs.plist).
+on workflowDir()
+	return do shell script "dirname " & quoted form of my scriptDir()
+end workflowDir
+
+-- Pure: t without leading and trailing spaces, tabs, linefeeds, and returns.
+on trimText(t)
+	set t to t as text
+	set blanks to {space, tab, linefeed, character id 13}
+	repeat while t is not "" and (character 1 of t) is in blanks
+		if (length of t) is 1 then return ""
+		set t to text 2 thru -1 of t
+	end repeat
+	repeat while t is not "" and (character -1 of t) is in blanks
+		if (length of t) is 1 then return ""
+		set t to text 1 thru -2 of t
+	end repeat
+	return t
+end trimText
 
 ----------------------------------------------------------------------
 -- CLIPBOARD
@@ -943,25 +1383,38 @@ on waitUntilGone(ticks)
 	return my settingsGone()
 end waitUntilGone
 
--- Graceful quit first (lets a finished sheet commit), then killall, then kill -9: a hung instance ignores
--- SIGTERM, and the next launch would otherwise activate into it while it dies (-1728 on the process).
-on quitSystemSettings()
+-- Graceful quit first (lets a finished sheet commit). With force (create), then killall, then kill -9: a hung
+-- instance ignores SIGTERM, and the next launch would otherwise activate into it while it dies (-1728 on the
+-- process). Without force (view), the graceful quit is all: a view must not discard what the user has open.
+-- Returns true once System Settings is gone.
+on quitSystemSettings(force)
+	if my settingsGone() then return true
+	my askSettingsToQuit()
+	if my waitUntilGone(20) then return true
+	if not force then return false
+	my killSettings("")
+	if my waitUntilGone(30) then return true
+	my killSettings("-9")
+	return my waitUntilGone(20)
+end quitSystemSettings
+
+on askSettingsToQuit()
 	try
 		with timeout of 3 seconds
 			tell application "System Settings" to quit
 		end timeout
 	end try
-	if my waitUntilGone(20) then return
-	do shell script "killall 'System Settings' 2>/dev/null || true"
-	if my waitUntilGone(30) then return
-	do shell script "killall -9 'System Settings' 2>/dev/null || true"
-	my waitUntilGone(20)
-end quitSystemSettings
+end askSettingsToQuit
 
--- Clean start: quit, relaunch, front, wait until System Events sees the process. The pane is opened by
--- openICloudPane, which also waits for the iCloud+ grid instead of trusting `exists window 1`.
+-- signalFlag: "" for SIGTERM, "-9" for SIGKILL.
+on killSettings(signalFlag)
+	do shell script "killall " & signalFlag & " 'System Settings' 2>/dev/null || true"
+end killSettings
+
+-- Sequoia 15 and Tahoe 26: launch (System Settings already quit by the caller), front, wait until System Events
+-- sees the process. The pane is opened by openICloudPane, which also waits for the iCloud+ grid instead of
+-- trusting `exists window 1`.
 on launchSystemSettings()
-	my quitSystemSettings()
 	tell application "System Settings"
 		activate
 		delay 0.5
@@ -983,6 +1436,8 @@ end launchSystemSettings
 
 -- Runs diagnose.applescript in capture mode (no UI changes) and returns a one-line note for the notification.
 on captureDiagnosis(context)
+	set captureCount to captureCount + 1
+	if captureSkipped then return "(diagnosis skipped: self-test)"
 	try
 		set diagPath to my scriptDir() & "/diagnose.applescript"
 		if not my fileExists(diagPath, "-f") then return "No diagnosis file was written (diagnose.applescript is missing)."

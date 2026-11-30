@@ -60,9 +60,18 @@ echo "$out" | sed 's/^/     /'
 echo "$out" | tail -1 | grep -q '^SELFTEST PASS' || fail "diagnose self-test"
 ok "diagnose self-test"
 
-[ "$(osascript src/hide-my-mail.applescript --version)" = "2.0" ] || fail "--version is not 2.0"
-[ "$(osascript src/hide-my-mail.applescript)" = "Failed: no label given. Type a label after the keyword, for example: hide newsletter" ] || fail "no-argument message changed"
-ok "CLI contract (--version, no-arg message)"
+no_label="Failed: no label given. Type a label after the keyword, for example: hide newsletter"
+[ "$(osascript src/hide-my-mail.applescript --version)" = "2.1" ] || fail "--version is not 2.1"
+[ "$(osascript src/hide-my-mail.applescript)" = "$no_label" ] || fail "no-argument message changed"
+[ "$(osascript src/hide-my-mail.applescript --create)" = "$no_label" ] || fail "--create without a label: message changed"
+# From Alfred (hide keyword): the mode comes from the Arg and Vars variable and an empty query is no label.
+[ "$(hide_my_email_mode=create osascript src/hide-my-mail.applescript '')" = "$no_label" ] || fail "hide with an empty query: message changed"
+osascript src/hide-my-mail.applescript --help | grep -q -- '--view' || fail "--help does not describe --view"
+ok "CLI contract (--version, --help, no-label message from the terminal and from Alfred)"
+
+osascript src/diagnose.applescript --help | grep -q -- '--capture' || fail "diagnose --help does not describe --capture"
+if osascript src/diagnose.applescript --bogus >/dev/null 2>&1; then fail "diagnose accepted an unknown argument"; fi
+ok "diagnose CLI contract (--help, unknown arguments rejected before the dump)"
 
 python3 tests/check_info_plist.py || fail "info.plist structure"
 

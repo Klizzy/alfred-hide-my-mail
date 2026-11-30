@@ -1,5 +1,19 @@
 # Changelog
 
+## v2.1
+
+### macOS 27 support, search your addresses with `hide-view`
+
+**Changes:**
+- **macOS 27.x support.** On macOS 27.2 the iCloud pane cannot be opened any more (`reveal pane` reports success but stays on General, and the sidebar has no iCloud row), so v2.0 fails there. On macOS 27 and later the workflow now opens Hide My Email directly through a System Settings link, then runs the Tahoe sheet steps. Sequoia 15.x and Tahoe 26.x keep v2.0's iCloud pane and card navigation unchanged.
+- **The Hide My Email link is a setting.** It lives under Configure Workflow (*Hide My Email link*, variable `hide_my_email_url`), so when a macOS update moves the page, the link can be fixed without a new release. A run from the terminal reads the same value.
+- **New `hide-view` keyword.** `hide-view <query>` opens Hide My Email in System Settings, types the query into the list's search field, and leaves the list open. `hide-view` alone only opens the list. It asks System Settings to quit first and never forces it, so nothing open there is lost; if it does not quit, the notification asks you to close it. Search is verified on macOS 27.2; on Sequoia and Tahoe, if the list has no search field, the workflow opens the list and says so.
+- **One GUI driver.** Both keywords run through the same External Script (the mode is passed in the `hide_my_email_mode` variable), so Alfred runs them one at a time and a `hide-view` cannot quit System Settings in the middle of a `hide`.
+- **Diagnosis:** reports the running Alfred and its version (Alfred 6 included) instead of reading `/Applications/Alfred 5.app`, adds `--help`, and rejects unknown arguments without overwriting the last diagnosis file. The privacy note now mentions the search query.
+- **Script:** `--create <label>`, `--view [query]`, and `--help` for terminal runs; a bare label still creates an address, as in v2.0.
+
+The `hide` keyword, its setting, and the bundle ID are unchanged, so an update keeps a custom keyword.
+
 ## v2.0
 
 ### macOS Tahoe support, honest results, built-in diagnostics
