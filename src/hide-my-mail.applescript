@@ -699,7 +699,7 @@ on runSelfTest()
 	my check(report, "afterPress: nothing happened after kMaxPresses → give up", my afterPress(false, false, kMaxPresses) is "give up")
 	set t0 to current date
 	set sheetSeen to my waitForHideMyEmailSheet(3)
-	my check(report, "waitForHideMyEmailSheet returns a boolean within its 3 s bound", class of sheetSeen is boolean and ((current date) - t0) ≤ 3)
+	my check(report, "waitForHideMyEmailSheet(3) returns a boolean within 3 s", class of sheetSeen is boolean and ((current date) - t0) ≤ 3)
 	my check(report, "labelFieldSheet never throws and returns an integer", class of (my labelFieldSheet()) is integer)
 	set t0 to current date
 	set sheetSeen to my secondSheetOpening()
