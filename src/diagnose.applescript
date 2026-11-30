@@ -1,15 +1,19 @@
 #!/usr/bin/osascript
--- Hide My Mail diagnosis — v2.0
+-- Hide My Mail diagnosis - v2.1
 -- Writes ~/Desktop/hide-my-mail-diagnosis.txt: environment + a recursive dump of the System Settings
 -- accessibility tree with AppleScript-style addressing on every line, so a maintainer can update the
 -- element paths in hide-my-mail.applescript without access to the reporter's Mac.
 -- Dumps whatever is on screen now; never restarts, navigates or quits System Settings.
+-- With the Hide My Email sheet open the file can hold the user's addresses, labels, and search query; its first
+-- lines say so.
 --
---   --capture <context>    what hide-my-mail.applescript runs on failure (context = error + navigation log)
+--   --capture [context]    what hide-my-mail.applescript runs on failure (context = error + navigation log)
 --   (no args)              the same without a context, for a maintainer at the terminal
 --   --selftest             headless checks
+--   --help, -h             usage; writes nothing
+-- Any other argument is rejected before the dump, so it never overwrites the last failure's file.
 
-property kVersion : "2.0"
+property kVersion : "2.1"
 property kMaxDepth : 14
 property kMaxElements : 1500
 property kOutputName : "hide-my-mail-diagnosis.txt"
@@ -30,16 +34,22 @@ property dumpStart : missing value
 property timeoutsSeen : 0
 property dumpStopped : ""
 
+property kAlfredProcess : "Alfred" -- process name of the Alfred app (Alfred 5 and 6 alike), for the environment summary
+property kPrivacyNote : "Check this file before you share it: it lists what System Settings showed, which can include Hide My Email addresses, labels, and a search query."
+
 on run argv
-	if (count of argv) ≥ 1 and (item 1 of argv) is "--selftest" then return my runSelfTest()
+	set runMode to my parseMode(argv)
+	if runMode is "selftest" then return my runSelfTest()
+	if runMode is "help" then return my usageText()
+	if runMode is "unknown" then error "Unknown argument: " & (item 1 of argv) & ". Nothing was written. Run with --help for usage."
 
 	set context to ""
-	if (count of argv) ≥ 2 and (item 1 of argv) is "--capture" then set context to (item 2 of argv) as text
+	if (count of argv) ≥ 2 then set context to (item 2 of argv) as text
 
 	set report to {}
 	set elementCount to 0
 	set end of report to "=== Hide My Mail diagnosis (v" & kVersion & ", mode: capture) ==="
-	set end of report to "Check this file before you share it: it lists what System Settings showed, which can include Hide My Email addresses and labels."
+	set end of report to kPrivacyNote
 	set end of report to my environmentSummary()
 	if context is not "" then set end of report to "Context: " & context
 	set end of report to ""
@@ -55,12 +65,48 @@ on run argv
 	return "Diagnosis saved to ~/Desktop/" & kOutputName & "."
 end run
 
+-- Pure: argv -> "capture", "selftest", "help", or "unknown". No arguments, or --capture with or without a
+-- context, is a capture; anything else that is not a known flag is "unknown" and is rejected before the dump.
+on parseMode(argv)
+	if (count of argv) is 0 then return "capture"
+	set arg1 to (item 1 of argv) as text
+	if arg1 is "--capture" then return "capture"
+	if arg1 is "--selftest" then return "selftest"
+	if arg1 is "--help" or arg1 is "-h" then return "help"
+	return "unknown"
+end parseMode
+
+on usageText()
+	return "Hide My Mail diagnosis - v" & kVersion & "
+Writes ~/Desktop/" & kOutputName & ": the environment plus the System Settings accessibility tree as it is
+on screen now. Never opens, navigates, or quits System Settings. Each run replaces the previous file.
+
+Usage:
+  osascript src/diagnose.applescript --capture [context]  dump, with the context (error and log) at the top
+  osascript src/diagnose.applescript                     the same without a context
+  osascript src/diagnose.applescript --selftest          headless checks, no GUI
+  osascript src/diagnose.applescript --help | -h         this text; writes nothing
+
+Any other argument is rejected and nothing is written.
+" & kPrivacyNote
+end usageText
+
 ----------------------------------------------------------------------
 -- HEADLESS SELF-TEST
 ----------------------------------------------------------------------
 
 on runSelfTest()
 	set results to {}
+	my check(results, "parseMode: no arguments and --capture [context] capture", my parseMode({}) is "capture" and my parseMode({"--capture"}) is "capture" and my parseMode({"--capture", "x"}) is "capture")
+	my check(results, "parseMode: --selftest, --help, and -h", my parseMode({"--selftest"}) is "selftest" and my parseMode({"--help"}) is "help" and my parseMode({"-h"}) is "help")
+	my check(results, "parseMode: an unknown flag or a bare word is rejected, not dumped", my parseMode({"--bogus"}) is "unknown" and my parseMode({"label"}) is "unknown")
+	my check(results, "usageText names --capture, --selftest, and --help", (my usageText()) contains "--capture" and (my usageText()) contains "--selftest" and (my usageText()) contains "--help")
+	my check(results, "usageText carries the privacy note", (my usageText()) contains kPrivacyNote)
+	my check(results, "bundleOfExecutable finds the .app of an executable", my bundleOfExecutable("/Applications/Alfred 6.app/Contents/MacOS/Alfred") is "/Applications/Alfred 6.app")
+	my check(results, "bundleOfExecutable is \"\" outside an .app and for \"\"", my bundleOfExecutable("/usr/bin/true") is "" and my bundleOfExecutable("") is "" and my bundleOfExecutable("/opt/x/Contents/MacOS/y") is "")
+	set alfredLine to my alfredSummary("no-such-process-hmm")
+	my check(results, "alfredSummary without the process falls back to /Applications or says not found", alfredLine ends with ", installed, not running)" or alfredLine starts with "not found")
+	my check(results, "environmentSummary reports Alfred through alfredSummary", my environmentSummary() contains ("Alfred: " & my alfredSummary(kAlfredProcess)))
 	my check(results, "roleToClass(AXGroup) is group", my roleToClass("AXGroup") is "group")
 	my check(results, "roleToClass(AXScrollArea) is scroll area", my roleToClass("AXScrollArea") is "scroll area")
 	my check(results, "roleToClass(AXSplitGroup) is splitter group", my roleToClass("AXSplitGroup") is "splitter group")
@@ -422,12 +468,45 @@ on shellOr(cmd, fallback)
 	end try
 end shellOr
 
+-- Pure: the .app bundle that holds an executable path ("/A/Alfred 6.app/Contents/MacOS/Alfred" -> "/A/Alfred 6.app");
+-- "" for anything that is not inside an .app's Contents/MacOS.
+on bundleOfExecutable(exePath)
+	set marker to "/Contents/MacOS/"
+	set p to exePath as text
+	if p does not contain marker then return ""
+	set AppleScript's text item delimiters to marker
+	set bundlePath to text item 1 of p
+	set AppleScript's text item delimiters to ""
+	if bundlePath does not end with ".app" then return ""
+	return bundlePath
+end bundleOfExecutable
+
+-- Executable path of this user's first process named processName, "" when there is none.
+on runningExecutable(processName)
+	return my shellOr("pid=$(/usr/bin/pgrep -x -U \"$(/usr/bin/id -u)\" " & quoted form of processName & " | /usr/bin/head -1); [ -n \"$pid\" ] && /bin/ps -o comm= -p \"$pid\"", "")
+end runningExecutable
+
+-- "6.0.3 (/Applications/Alfred 6.app, running)". The bundle comes from the running process, not from a fixed path
+-- or the bundle ID: after the upgrade to Alfred 6, LaunchServices still listed "Alfred 5.app" under the same ID.
+-- When Alfred is not running, the last /Applications/Alfred *.app by name is reported as installed.
+on alfredSummary(processName)
+	set appPath to my bundleOfExecutable(my runningExecutable(processName))
+	set how to "running"
+	if appPath is "" then
+		set appPath to my shellOr("ls -d /Applications/Alfred\\ *.app 2>/dev/null | tail -1", "")
+		set how to "installed, not running"
+	end if
+	if appPath is "" then return "not found (no " & processName & " process and no /Applications/Alfred *.app)"
+	set ver to my shellOr("/usr/bin/defaults read " & quoted form of (appPath & "/Contents/Info.plist") & " CFBundleShortVersionString", "?")
+	return ver & " (" & appPath & ", " & how & ")"
+end alfredSummary
+
 on environmentSummary()
 	set envLines to {}
 	set end of envLines to "Date: " & (my shellOr("date '+%Y-%m-%d %H:%M:%S %z'", "?"))
 	set end of envLines to "macOS " & (my shellOr("sw_vers -productVersion", "?")) & " (" & (my shellOr("sw_vers -buildVersion", "?")) & ")"
 	set end of envLines to "Locale: " & (my shellOr("defaults read -g AppleLocale", "?")) & "  Languages: " & (my shellOr("defaults read -g AppleLanguages | tr -d '\\n' | tr -s ' '", "?"))
-	set end of envLines to "Alfred: " & (my shellOr("defaults read '/Applications/Alfred 5.app/Contents/Info.plist' CFBundleShortVersionString", "not found in /Applications"))
+	set end of envLines to "Alfred: " & my alfredSummary(kAlfredProcess)
 	set axEnabled to "unknown"
 	try
 		with timeout of 5 seconds
