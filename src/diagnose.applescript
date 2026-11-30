@@ -39,6 +39,7 @@ on run argv
 	set report to {}
 	set elementCount to 0
 	set end of report to "=== Hide My Mail diagnosis (v" & kVersion & ", mode: capture) ==="
+	set end of report to "Check this file before you share it: it lists what System Settings showed, which can include Hide My Email addresses and labels."
 	set end of report to my environmentSummary()
 	if context is not "" then set end of report to "Context: " & context
 	set end of report to ""

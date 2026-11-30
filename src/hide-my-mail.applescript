@@ -12,7 +12,6 @@ property kMaxTicks : 100 -- 100 x 0.1 s = 10 s per wait
 property kPressWaitTicks : 30 -- 3 s after a press before it counts as lost and is repeated
 property kMaxPresses : 3 -- presses per button; 3 x 3 s stays within the old 10 s wait
 property kIssuesUrl : "https://github.com/Klizzy/alfred-hide-my-mail/issues"
-property kDiagnosisFile : "~/Desktop/hide-my-mail-diagnosis.txt"
 
 -- Button names in every supported language; the first match wins, so no locale detection is needed.
 -- en/de: verified by the maintainer on Sequoia. fr/es: Apple support pages, not verified on a live system.
@@ -437,7 +436,7 @@ on run argv
 		if (item 1 of argv) is "--selftest" then return my runSelfTest()
 		if (item 1 of argv) is "--version" then return kVersion
 	end if
-	if (count of argv) is 0 or ((item 1 of argv) as text) is "" then return "Failed: no label given. Usage: hide <label>"
+	if (count of argv) is 0 or ((item 1 of argv) as text) is "" then return "Failed: no label given. Type a label after the keyword, for example: hide newsletter"
 	return my createAddress((item 1 of argv) as text)
 end run
 
@@ -449,7 +448,7 @@ on createAddress(labelText)
 	set major to my majorVersion()
 	set branchName to my branchForMajor(major)
 	if branchName is "unsupported" then
-		return "Failed: macOS " & major & " is not supported by v" & kVersion & ". Use release v.1.1 / v.1.0 (Sonoma 14)."
+		return "Failed: Hide My Mail v" & kVersion & " needs macOS Sequoia 15 or later (this Mac runs macOS " & major & "). On macOS Sonoma 14, use release v.1.1."
 	end if
 
 	set clipBefore to my clipboardText()
@@ -470,7 +469,7 @@ on createAddress(labelText)
 		-- Quit only on the success path: the error path needs System Settings alive for captureDiagnosis().
 		if my looksLikeAddress(clipAfter) and clipAfter is not clipBefore then
 			my quitSystemSettings()
-			return "Created " & clipAfter & " — copied to your clipboard"
+			return "Created " & clipAfter & " and copied it to your clipboard."
 		end if
 		if shownAddress is not "" then
 			error "the address " & shownAddress & " was shown but nothing new was copied to the clipboard"
@@ -480,9 +479,10 @@ on createAddress(labelText)
 		set diagNote to my captureDiagnosis("Failed: " & errMsg & linefeed & "Navigation log:" & linefeed & my navLogText())
 		my quitSystemSettings()
 		if diagNote starts with "Diagnosis saved" then
-			return "Failed: " & errMsg & ". " & diagNote & " Attach it to an issue at " & kIssuesUrl
+			return "Failed: " & errMsg & ". " & diagNote & " Check it before you attach it to a GitHub issue: " & kIssuesUrl
 		end if
-		return "Failed: " & errMsg & ". " & diagNote & " Please attach " & kDiagnosisFile & " to an issue at " & kIssuesUrl
+		-- No file was written (or only a stale one from an earlier failure): ask for this message instead.
+		return "Failed: " & errMsg & ". " & diagNote & " Please paste this message into a GitHub issue: " & kIssuesUrl
 	end try
 end createAddress
 
@@ -985,9 +985,9 @@ end launchSystemSettings
 on captureDiagnosis(context)
 	try
 		set diagPath to my scriptDir() & "/diagnose.applescript"
-		if not my fileExists(diagPath, "-f") then return "(diagnose.applescript not found next to this script)"
+		if not my fileExists(diagPath, "-f") then return "No diagnosis file was written (diagnose.applescript is missing)."
 		return do shell script "/usr/bin/osascript " & quoted form of diagPath & " --capture " & quoted form of context
 	on error e
-		return "(could not write diagnosis: " & e & ")"
+		return "No diagnosis file was written (" & e & ")."
 	end try
 end captureDiagnosis
