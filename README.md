@@ -6,10 +6,10 @@
   <img src=".assets/hide-my-mail.png" alt="Hide My Mail Logo" width="200">
 </p>
 
-### 🎩 Create a new iCloud Hide My Mail address automatically with a specified label via Alfred and have it copied to your clipboard.
+### 🎩 Create an iCloud Hide My Email address with your own label from Alfred, and get it copied to your clipboard.
 
 ## Showcase
-> The whole shown process is completed within a couple of seconds.
+> The whole process takes a few seconds.
 <p align="center">
   <img src=".assets/alfred-command.png" alt="The hide keyword in Alfred" width="623">
   <img src=".assets/complete-workflow.gif" alt="The complete workflow running in System Settings" width="803">
@@ -22,17 +22,18 @@
 
 ## Usage
 1. Open Alfred (default shortcut: `Option + Space`).
-2. Type `hide` followed by the label you want to assign to the new iCloud Hide My Mail address.
+2. Type `hide` followed by a label for the new address, for example `hide newsletter`.
 3. Press `Enter`.
-4. Press `CMD + V` to paste the generated iCloud Hide My Mail address.
+4. When the notification shows the new address, press `Cmd + V` to paste it.
 
-The workflow will open macOS System Settings, navigate to the appropriate section, create a new iCloud Hide My Mail address with the specified label and copy the generated address to your clipboard.
+The workflow opens System Settings, creates the address with your label, copies it to your clipboard, and closes System Settings again. If System Settings is already open, the workflow closes it first.
 
 ## Requirements
 
 1. Alfred 5.1 or later
 2. Active [iCloud+](https://support.apple.com/guide/icloud/mm9d9012c9e8/icloud) subscription
-3. macOS:
+3. Accessibility permission for Alfred (System Settings → Privacy & Security → Accessibility; see [Troubleshooting](#troubleshooting))
+4. macOS:
 
 | macOS        | Supported | Workflow release |
 |--------------|-----------|------------------|
@@ -46,12 +47,11 @@ The workflow detects your macOS version and uses the matching navigation path. B
 
 ## Configuration
 
-You can change the keyword to trigger the workflow by opening the Alfred Preferences, navigating to the `Workflows` tab, selecting the `Hide My Mail` workflow, and clicking on the `Configure Workflow` button. Here you can change the keyword to your desired value.
-- The default keyword is `hide`.
+The default keyword is `hide`. To change it, open Alfred Preferences, go to `Workflows`, select `Hide My Mail`, and click `Configure Workflow`.
 
 ## Diagnostics
 
-The notification always tells you what really happened: `Created <address> — copied to your clipboard`, or `Failed: <step> …`.
+The notification always tells you what really happened: either `Created <address> and copied it to your clipboard.` or `Failed: <step> …`.
 
 **When it fails, a diagnosis file is written automatically** to `~/Desktop/hide-my-mail-diagnosis.txt` with the System Settings layout at the moment of failure. Attach it to a [GitHub issue](https://github.com/Klizzy/alfred-hide-my-mail/issues). It contains the UI structure and your macOS/locale/Alfred versions. Long lists such as your saved address labels are shortened to a handful of entries, but the address shown in an open sheet is included — check the file before posting. Writing it takes a few seconds; if System Settings stopped responding it gives up after about a minute and says so in the file.
 
@@ -59,8 +59,8 @@ The file is overwritten by the next failure, so nothing piles up on your Desktop
 
 ## Why?
 
-On some websites you don't get the native iCloud+ Hide My Email prompt for the email field, so the address has to be created manually.
-The complete process is automated with this workflow, so you don't have to click 8-10 times through System Settings to get your generated address.
+Some websites do not offer the iCloud+ Hide My Email suggestion in their email field, so you have to create the address yourself in System Settings.
+That takes 8-10 clicks; this workflow does them for you.
 
 ## Troubleshooting
 
