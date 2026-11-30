@@ -6,13 +6,13 @@
   <img src=".assets/hide-my-mail.png" alt="Hide My Mail Logo" width="200">
 </p>
 
-### 🎩 Create a new iCloud Hide My Mail address automatically with an specified label via Alfred and have it copied to your clipboard.
+### 🎩 Create a new iCloud Hide My Mail address automatically with a specified label via Alfred and have it copied to your clipboard.
 
 ## Showcase
-> The whole shown process is completed within a couple seconds.
+> The whole shown process is completed within a couple of seconds.
 <p align="center">
-  <img src=".assets/alfred-command.png" alt="Hide My Mail Logo" width="623">
-  <img src=".assets/complete-workflow.gif" alt="Hide My Mail Logo" width="803">
+  <img src=".assets/alfred-command.png" alt="The hide keyword in Alfred" width="623">
+  <img src=".assets/complete-workflow.gif" alt="The complete workflow running in System Settings" width="803">
 </p>
 
 
@@ -26,7 +26,7 @@
 3. Press `Enter`.
 4. Press `CMD + V` to paste the generated iCloud Hide My Mail address.
 
-The workflow will open the MacOS System Settings, navigate to the appropriate section, create a new iCloud Hide My Mail address with the specified label and adds the generate mail to your clipboard.
+The workflow will open macOS System Settings, navigate to the appropriate section, create a new iCloud Hide My Mail address with the specified label and copy the generated address to your clipboard.
 
 ## Requirements
 
@@ -59,8 +59,8 @@ The file is overwritten by the next failure, so nothing piles up on your Desktop
 
 ## Why?
 
-On some websites you don't get the native icloud+ hide my mail prompt for the email field, so it has to be created manually.
-The complete process is automated with this workflow, so you don't have to click 8-10 times through the system settings to get your generated mail.
+On some websites you don't get the native iCloud+ Hide My Email prompt for the email field, so the address has to be created manually.
+The complete process is automated with this workflow, so you don't have to click 8-10 times through System Settings to get your generated address.
 
 ## Troubleshooting
 
@@ -93,6 +93,6 @@ bash tests/live.sh       # maintainer smoke test: creates ONE real address and c
 
 ## Credits
 
-The main script is heavily inspired by a created Shortcut from [this reddit thread](https://www.reddit.com/r/shortcuts/comments/yp5817/comment/je8o0or/).
+The main script is heavily inspired by a Shortcut created in [this Reddit thread](https://www.reddit.com/r/shortcuts/comments/yp5817/comment/je8o0or/).
 
 Thanks to [@coryfklein](https://github.com/coryfklein) and [@JosefGvirt](https://github.com/JosefGvirt) for the macOS Tahoe pull requests with working examples — they made Tahoe support possible while I could not yet upgrade and test it myself.
