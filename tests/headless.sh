@@ -61,7 +61,7 @@ echo "$out" | tail -1 | grep -q '^SELFTEST PASS' || fail "diagnose self-test"
 ok "diagnose self-test"
 
 [ "$(osascript src/hide-my-mail.applescript --version)" = "2.0" ] || fail "--version is not 2.0"
-[ "$(osascript src/hide-my-mail.applescript)" = "Failed: no label given. Usage: hide <label>" ] || fail "no-argument message changed"
+[ "$(osascript src/hide-my-mail.applescript)" = "Failed: no label given. Type a label after the keyword, for example: hide newsletter" ] || fail "no-argument message changed"
 ok "CLI contract (--version, no-arg message)"
 
 python3 tests/check_info_plist.py || fail "info.plist structure"
