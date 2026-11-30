@@ -43,12 +43,16 @@ Search is verified on macOS 27. On Sequoia and Tahoe, if the list has no search 
 3. Accessibility permission for Alfred (System Settings → Privacy & Security → Accessibility; see [Troubleshooting](#troubleshooting))
 4. macOS:
 
-| macOS        | Supported | Workflow release |
-|--------------|-----------|------------------|
-| macOS 27.x   | ✅        | v2.1 (latest)    |
-| Tahoe 26.x   | ✅        | v2.1 (latest)    |
-| Sequoia 15.x | ✅        | v2.1 (latest)    |
-| Sonoma 14.x  | ❌        | [v.1.1](https://github.com/Klizzy/alfred-hide-my-mail/releases/tag/v.1.1) or [v.1.0](https://github.com/Klizzy/alfred-hide-my-mail/releases/tag/v.1.0) |
+| macOS        | Supported               | Workflow release                                                                                                                                       |
+| ------------ | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| macOS 27.x   | ✅                       | v2.1 (latest)                                                                                                                                          |
+| Tahoe 26.x   | ⚠️ v2.1 not yet verified | [v2.0](https://github.com/Klizzy/alfred-hide-my-mail/releases/tag/v2.0) (last verified) or v2.1 (latest)                                               |
+| Sequoia 15.x | ⚠️ v2.1 not yet verified | [v2.0](https://github.com/Klizzy/alfred-hide-my-mail/releases/tag/v2.0) (last verified) or v2.1 (latest)                                               |
+| Sonoma 14.x  | ❌                       | [v.1.1](https://github.com/Klizzy/alfred-hide-my-mail/releases/tag/v.1.1) or [v.1.0](https://github.com/Klizzy/alfred-hide-my-mail/releases/tag/v.1.0) |
+
+v2.1 is verified on macOS 27.
+On Sequoia and Tahoe, v2.1 keeps the v2.0 navigation path, but it has not been tested there yet.
+If v2.1 fails on Sequoia or Tahoe, install [v2.0](https://github.com/Klizzy/alfred-hide-my-mail/releases/tag/v2.0) and open a [GitHub issue](https://github.com/Klizzy/alfred-hide-my-mail/issues) with the diagnosis file (see [Diagnostics](#diagnostics)).
 
 Sonoma is not supported from v1.2 on (v1.2 switched to Sequoia's layout), so use one of the older releases there.
 
@@ -59,7 +63,7 @@ The workflow detects your macOS version and uses the matching navigation path: o
 To change these settings, open Alfred Preferences, go to `Workflows`, select `Hide My Mail`, and click `Configure Workflow`.
 
 | Setting            | Default     | What it does                                                                                                       |
-|--------------------|-------------|--------------------------------------------------------------------------------------------------------------------|
+| ------------------ | ----------- | ------------------------------------------------------------------------------------------------------------------ |
 | Create keyword     | `hide`      | Creates an address with the label you type after it.                                                               |
 | View keyword       | `hide-view` | Opens your addresses and searches them for the text you type after it.                                             |
 | Hide My Email link | (a link)    | macOS 27 and later: the System Settings link that opens Hide My Email. Update it if a macOS update moves the page. |
@@ -95,18 +99,20 @@ That takes 8-10 clicks; this workflow does them for you.
 
 **"Failed: … the flow finished but the clipboard did not change".** The clicks went through but nothing was copied — usually a UI layout change in a new macOS release. Attach the diagnosis file to an issue.
 
-**A leftover System Settings window from a previous run.** The workflow closes System Settings before it starts and after it finishes, including on failure.
+**A leftover System Settings window from a previous run.** `hide` closes System Settings before it starts and after it finishes, including on failure. `hide-view` leaves it open on purpose, so you can look through the list.
 
 ## Building and testing from source
 
 ```sh
 ./package.sh          # writes HideMyMail.alfredworkflow (double-click to import into Alfred)
-bash tests/headless.sh   # lint, compile, self-tests, info.plist structure, bundle contents — also runs in CI
-bash tests/live.sh       # maintainer smoke test: creates ONE real address, checks the clipboard, then searches for it with --view
+bash tests/headless.sh   # lint, compile, self-tests, flow tests, info.plist checks, the unzipped bundle; also runs in CI
+bash tests/live.sh       # maintainer smoke test: creates ONE real address, checks the clipboard, then searches for it with --view twice
 osascript src/hide-my-mail.applescript --help   # terminal usage, including --view
 ```
 
-`tests/headless.sh` needs `python3` (Xcode Command Line Tools). The GUI flow itself cannot run in CI (no iCloud account, no Accessibility), so every release is verified by hand on Sequoia and by testers on Tahoe.
+`tests/headless.sh` needs `python3` (Xcode Command Line Tools). The GUI flow itself cannot run in CI (no iCloud account, no Accessibility), so releases are verified by hand: v2.1 on macOS 27, and v2.0 on Sequoia and by testers on Tahoe.
+
+The flow tests (`tests/*.test.applescript`) load each script as a library and replace the handlers that touch System Settings, the clipboard, or the Desktop with fakes. That way the retry, quit, and failure logic around the GUI steps runs in CI. `tests/test_check_info_plist.py` breaks copies of `info.plist` in each way `tests/check_info_plist.py` should catch.
 
 ## Contact & Support
 
