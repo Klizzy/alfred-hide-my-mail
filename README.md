@@ -85,7 +85,9 @@ That takes 8-10 clicks; this workflow does them for you.
 
 **"Failed: Timeout waiting for System Settings to start".** System Settings did not launch within 10 s — just try again; attach the diagnosis file if it keeps happening.
 
-**"Failed: … System Settings window" or "… iCloud pane" right at the start / System Settings just opens.** Alfred needs Accessibility permission to click through System Settings. Most Alfred users already have it (Snippets and Clipboard History ask for it), and macOS normally prompts on first use — if it didn't, enable it under System Settings → Privacy & Security → Accessibility. If Alfred is already listed, remove and re-add it, or run `tccutil reset Accessibility com.runningwithcrayons.Alfred` in Terminal and trigger the workflow again.
+**"Failed: Alfred needs Accessibility permission …" or "Failed: the app that runs osascript … needs Accessibility permission …".** The workflow checks for Accessibility permission before it touches System Settings, because without it no click goes through. From Alfred, Alfred needs it; from a terminal, your terminal app does. Most Alfred users already have it (Snippets and Clipboard History ask for it). If not, enable it under System Settings → Privacy & Security → Accessibility. If the app is already listed (for example after an upgrade to Alfred 6), remove and re-add it, or run `tccutil reset Accessibility com.runningwithcrayons.Alfred` in Terminal and trigger the workflow again.
+
+**"Failed: Timeout waiting for System Settings window" or "… iCloud pane" right at the start.** The Accessibility check passed, but System Settings did not show its window in time. Try again; if it keeps happening, check the Accessibility entry anyway (see above) and attach the diagnosis file to an issue.
 
 **"Failed: Hide My Email tile not found among the iCloud+ cards (…)".** Your system language is not in the workflow's identifier table yet and the fallback could not recognise the sheet. Open an issue and paste the whole notification text — the list in the brackets is exactly what is needed to add your language.
 
@@ -95,9 +97,11 @@ That takes 8-10 clicks; this workflow does them for you.
 
 **`hide-view`: "Opened Hide My Email, but found no search field".** Your macOS version shows the list without a search field, so the workflow leaves the list open for you to look through. Searching is verified on macOS 27.
 
+**`hide-view`: "Failed: the search field did not keep the query" or "typed … but could not read it back".** `hide-view` reads the search field after typing and only says it searched when the field holds your text. Check the field in System Settings and type the text yourself if it is wrong. If the "Failed:" message keeps coming back, attach the diagnosis file to an issue.
+
 **Works in Terminal but not from Alfred (or vice versa).** Accessibility permission is per app. Grant it to Alfred *and* to your terminal app if you use both.
 
-**"Failed: … the flow finished but the clipboard did not change".** The clicks went through but nothing was copied — usually a UI layout change in a new macOS release. Attach the diagnosis file to an issue.
+**"Failed: … the flow finished but the clipboard did not change" or "… the clipboard holds no address".** The clicks went through but no new address was copied — usually a UI layout change in a new macOS release. Attach the diagnosis file to an issue.
 
 **A leftover System Settings window from a previous run.** `hide` closes System Settings before it starts and after it finishes, including on failure. `hide-view` leaves it open on purpose, so you can look through the list.
 
