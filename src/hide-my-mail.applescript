@@ -92,6 +92,7 @@ property kTilePrefix : "six-pack-card-"
 -- are listed. en/de: from live dumps (Sequoia 15.8, Tahoe 26.6). fr/es: Apple's marketing names, unverified.
 property kHideMyEmailTileIds : {"six-pack-card-Hide My Email", "six-pack-card-E‑Mail-Adresse verbergen", "six-pack-card-E-Mail-Adresse verbergen", "six-pack-card-Masquer mon adresse e‑mail", "six-pack-card-Masquer mon adresse e-mail", "six-pack-card-Ocultar mi correo electrónico"}
 property kSettleTicks : 10 -- the card count must be unchanged for 10 x 0.1 s before guessing by sheet shape
+property kCardWaitTicks : 30 -- 3 s for the known card to appear, and again after each lost press
 property kProbeNodes : 12 -- containers the sheet-text probe may visit (4 batched reads each)
 property navLog : {}
 property navStart : missing value -- set by prepareRun; nav lines then carry [+Ns]
@@ -230,7 +231,9 @@ on openICloudPane(contentGroupIndex)
 end openICloudPane
 
 -- Open the Hide My Email sheet and return the pressed card's id.
--- Pass 1 (up to 3 s for the card to appear): the card whose id is in kHideMyEmailTileIds, re-pressed if the press is lost.
+-- Pass 1 (up to kCardWaitTicks for the card to appear): the card whose id is in kHideMyEmailTileIds, re-pressed if the
+-- press is lost. Each press gets a fresh kCardWaitTicks for the card to come back, so a card that renders late
+-- still gets kMaxPresses presses; afterPress bounds the presses, so the loop ends.
 -- Pass 2 (unknown locale): once the grid stopped changing, press the cards last-to-first and keep the first
 -- whose sheet has the Hide My Email shape; dismiss the others. The error lists every card id so the
 -- notification alone tells a maintainer which id to add to kHideMyEmailTileIds.
@@ -240,10 +243,13 @@ on pressHideMyEmailTile(contentGroupIndex, useAXPress)
 	-- up but not recognised yet is waited for, never pressed through; so is a busy app (sheetOpening).
 	set presses to 0
 	set lastAid to ""
-	repeat 30 times
+	set idleReads to 0
+	repeat while idleReads < kCardWaitTicks
+		set idleReads to idleReads + 1
 		repeat with b in my hideMyEmailCandidates(contentGroupIndex)
 			set aid to my tileId(b)
 			if aid is in kHideMyEmailTileIds then
+				set idleReads to 0
 				if presses > 0 and my sheetOpening() then
 					-- The previous press was slow, not lost: its sheet came up while the grid was re-read.
 					my navNote("sheet coming up before press " & (presses + 1) & ": waiting instead of pressing " & aid)
@@ -566,28 +572,37 @@ on run argv
 	if runMode is "version" then return kVersion
 	if runMode is "help" then return my usageText()
 	if runMode is "view" then return my viewAddresses(item 2 of parsed)
-	if (item 2 of parsed) is "" then return "Failed: no label given. Type a label after the keyword, for example: hide newsletter"
+	-- A label of only spaces is no label: it would start a full run that the sheet then rejects.
+	if my trimText(item 2 of parsed) is "" then return "Failed: no label given. Type a label after the keyword, for example: hide newsletter"
 	return my createAddress(item 2 of parsed)
 end run
 
 -- Pure: argv and the hide_my_email_mode variable -> {mode, text}. Modes: create, view, selftest, version, help.
 -- From Alfred the variable is "create" or "view" and argv holds only the query, so a label that starts with "--"
 -- is still a label. From a terminal the variable is unset and the first argument decides; anything that is not a
--- flag is a label to create (the v2.0 form). The view query is trimmed; the label is kept as typed.
+-- flag is a label to create (the v2.0 form). The words after it are joined with spaces, so an unquoted
+-- `My Label` is one label, not "My". The view query is trimmed; the label is kept as typed.
 on parseArgs(argv, alfredMode)
 	set arg1 to ""
 	if (count of argv) > 0 then set arg1 to (item 1 of argv) as text
 	if alfredMode is "view" then return {"view", my trimText(arg1)}
 	if alfredMode is "create" then return {"create", arg1}
-	set arg2 to ""
-	if (count of argv) > 1 then set arg2 to (item 2 of argv) as text
 	if arg1 is "--selftest" then return {"selftest", ""}
 	if arg1 is "--version" then return {"version", ""}
 	if arg1 is "--help" or arg1 is "-h" then return {"help", ""}
-	if arg1 is "--view" then return {"view", my trimText(arg2)}
-	if arg1 is "--create" then return {"create", arg2}
-	return {"create", arg1}
+	if arg1 is "--view" then return {"view", my trimText(my joinArgs(argv, 2))}
+	if arg1 is "--create" then return {"create", my joinArgs(argv, 2)}
+	return {"create", my joinArgs(argv, 1)}
 end parseArgs
+
+-- Pure: items firstIdx… of argv joined with single spaces; "" when there are none.
+on joinArgs(argv, firstIdx)
+	if (count of argv) < firstIdx then return ""
+	set AppleScript's text item delimiters to space
+	set s to (items firstIdx thru -1 of argv) as text
+	set AppleScript's text item delimiters to ""
+	return s
+end joinArgs
 
 on usageText()
 	return "Hide My Mail for Alfred - v" & kVersion & "
@@ -613,12 +628,15 @@ end usageText
 -- MAIN FLOW
 ----------------------------------------------------------------------
 
--- Shared start of both modes: macOS check, deep link (27 and later only), fresh navigation log. Returns "" when
--- ready, else the Failed: line for the notification.
+-- Shared start of both modes: macOS check, Accessibility check, deep link (27 and later only), fresh navigation
+-- log. Returns "" when ready, else the Failed: line for the notification. Touches neither System Settings nor the
+-- clipboard, so a run that cannot start leaves both as they were and writes no diagnosis.
 on prepareRun(major)
 	if my branchForMajor(major) is "unsupported" then
 		return "Failed: Hide My Mail v" & kVersion & " needs macOS Sequoia 15 or later (this Mac runs macOS " & major & "). On macOS Sonoma 14, use release v.1.1."
 	end if
+	-- Alfred exports alfred_version to every script it runs; a terminal run does not have it.
+	if not my accessibilityGranted() then return my accessibilityFailure((system attribute "alfred_version") is not "")
 	set navLog to {}
 	set navStart to current date
 	if not my usesDeepLink(major) then return ""
@@ -661,14 +679,12 @@ on createAddress(labelText)
 		set clipAfter to my clipboardText()
 
 		-- Quit only on the success path: the error path needs System Settings alive for captureDiagnosis().
-		if my looksLikeAddress(clipAfter) and clipAfter is not clipBefore then
+		set notCreated to my createOutcome(clipBefore, clipAfter, shownAddress)
+		if notCreated is "" then
 			my quitSystemSettings(true)
 			return "Created " & clipAfter & " and copied it to your clipboard."
 		end if
-		if shownAddress is not "" then
-			error "the address " & shownAddress & " was shown but nothing new was copied to the clipboard"
-		end if
-		error "the flow finished but the clipboard did not change"
+		error notCreated
 	on error errMsg
 		set failLine to my diagnosisFailure(errMsg)
 		my quitSystemSettings(true)
@@ -682,6 +698,7 @@ end createAddress
 
 property kFieldNodes : 40 -- containers the search-field lookup may visit (two batched reads each)
 property kFrontTicks : 20 -- 2 s for System Settings to come to the front before the query is typed
+property kCheckTicks : 20 -- 2 s for the search field to show the query after the keys
 property kNoDescendRoles : {"AXList", "AXTable", "AXOutline", "AXStaticText", "AXHeading", "AXButton", "AXLink", "AXImage"}
 
 on viewAddresses(queryText)
@@ -707,7 +724,8 @@ end viewAddresses
 -- Types the query into the sheet's search field. On macOS 27.2 the sheet is a web page (AXWebArea): a search
 -- text field sits above a list with one static text per address, and the page filters the list as the field
 -- changes. A missing field fails on 27 and later, where it is verified; on 15 and 26, where no tester has
--- confirmed a field, the run ends with the sheet open and says so.
+-- confirmed a field, the run ends with the sheet open and says so. "Searched" is only reported once the field was
+-- read back holding the query; a field that cannot be read back is reported as typed but unchecked.
 on searchSheet(queryText, major)
 	set fieldTicks to kPressWaitTicks
 	if my usesDeepLink(major) then set fieldTicks to kMaxTicks
@@ -716,7 +734,9 @@ on searchSheet(queryText, major)
 		if my usesDeepLink(major) then error "no search field in the Hide My Email sheet after " & (fieldTicks div 10) & " s"
 		return "Opened Hide My Email, but found no search field for \"" & queryText & "\". Look for it in the list."
 	end if
-	my typeQuery(searchField, queryText)
+	if my typeQuery(searchField, queryText) is "unreadable" then
+		return "Opened Hide My Email and typed \"" & queryText & "\" into the search field, but could not read it back to check it."
+	end if
 	return "Opened Hide My Email and searched for \"" & queryText & "\"."
 end searchSheet
 
@@ -797,13 +817,33 @@ on typeQueryPlan(wrote, hasFocus, inFront)
 	return "type"
 end typeQueryPlan
 
--- Puts the query into the search field, or errors. The accessibility write is safe with any input method; the
--- space and delete after it (by key code, so the keyboard layout does not matter) turn it into a real key edit,
--- because the web page's filter may not react to an accessibility write alone. When the write does not stick, the
--- query is typed instead. See typeQueryPlan for when no key is sent.
+-- Puts the query into the search field and returns "match" (read back holding the query) or "unreadable" (could
+-- not be read back), or errors. The accessibility write is safe with any input method; the space and delete after
+-- it (by key code, so the keyboard layout does not matter) turn it into a real key edit, because the web page's
+-- filter may not react to an accessibility write alone. When the write does not stick, the query is typed instead.
+-- See typeQueryPlan for when no key is sent. The System Events work is in writeSearchField, sendSearchKeys, and
+-- searchFieldValue, so the flow tests can fake it and run this handler's guards for real.
 on typeQuery(searchField, queryText)
 	my bringSettingsToFront()
 	delay 0.2
+	set fieldState to my writeSearchField(searchField, queryText)
+	set wrote to item 1 of fieldState
+	set hasFocus to item 2 of fieldState
+	-- Asked again: focus can move away while the field is written to.
+	set inFront to my bringSettingsToFront()
+	set plan to my typeQueryPlan(wrote, hasFocus, inFront)
+	my navNote("search field: write stuck " & wrote & ", focused " & hasFocus & ", System Settings in front " & inFront & ": " & plan)
+	if plan is "not in front" then error "System Settings was not in front, so the query was not typed"
+	if plan is "no focus" then error "the search field did not take focus, so the list may not be filtered"
+	my sendSearchKeys(plan, queryText)
+	set checked to my waitForSearchValue(searchField, queryText)
+	if checked is "mismatch" then error "the search field did not keep the query after the keys, so the list may not be filtered"
+	return checked
+end typeQuery
+
+-- The accessibility write: focus the field, set its value, and read it back. Returns {write stuck, field focused}.
+-- Never throws.
+on writeSearchField(searchField, queryText)
 	set wrote to false
 	set hasFocus to false
 	tell application "System Events"
@@ -818,21 +858,69 @@ on typeQuery(searchField, queryText)
 			set hasFocus to (focused of searchField) as boolean
 		end try
 	end tell
-	-- Asked again: focus can move away while the field is written to.
-	set inFront to my bringSettingsToFront()
-	set plan to my typeQueryPlan(wrote, hasFocus, inFront)
-	my navNote("search field: write stuck " & wrote & ", focused " & hasFocus & ", System Settings in front " & inFront & ": " & plan)
-	if plan is "not in front" then error "System Settings was not in front, so the query was not typed"
-	if plan is "no focus" then error "the search field did not take focus, so the list may not be filtered"
-	tell application "System Events"
-		if plan is "nudge" then
+	return {wrote, hasFocus}
+end writeSearchField
+
+-- The only handler that sends keys, and only for the two plans that allow it; any other plan is an error, so a
+-- wrong call can never type into whatever has focus.
+on sendSearchKeys(plan, queryText)
+	if plan is "nudge" then
+		tell application "System Events"
 			key code 49 -- space
 			key code 51 -- delete
-		else
-			keystroke queryText
+		end tell
+	else if plan is "type" then
+		tell application "System Events" to keystroke queryText
+	else
+		error "sendSearchKeys: no keys for plan " & plan
+	end if
+end sendSearchKeys
+
+-- The field's value as text, or missing value when it cannot be read (2 s bound). Never throws.
+on searchFieldValue(searchField)
+	try
+		with timeout of 2 seconds
+			tell application "System Events" to set v to value of searchField
+		end timeout
+		if v is missing value then return missing value
+		return v as text
+	end try
+	return missing value
+end searchFieldValue
+
+-- Pure: "match" when the field holds the query (compared as AppleScript compares text by default, ignoring case),
+-- "unreadable" when the read failed (missing value), else "mismatch".
+on searchCheck(fieldValue, queryText)
+	if fieldValue is missing value then return "unreadable"
+	if fieldValue is queryText then return "match"
+	return "mismatch"
+end searchCheck
+
+-- Reads the field until it holds the query, for up to kCheckTicks x 0.1 s (wall clock too): the keys reach the page
+-- after they are sent, so an early read can still show the text from before them, or the space before the delete.
+-- Returns "match"; else "mismatch" when any read returned text, or "unreadable" when none did. Logs the result.
+on waitForSearchValue(searchField, queryText)
+	set t0 to current date
+	set lastText to missing value
+	set reads to 0
+	repeat kCheckTicks times
+		set reads to reads + 1
+		set v to my searchFieldValue(searchField)
+		if my searchCheck(v, queryText) is "match" then
+			my navNote("search field holds the query (read " & reads & ")")
+			return "match"
 		end if
-	end tell
-end typeQuery
+		if v is not missing value then set lastText to v
+		if ((current date) - t0) > (kCheckTicks / 10) then exit repeat
+		delay 0.1
+	end repeat
+	if lastText is missing value then
+		my navNote("search field could not be read back after " & reads & " read(s)")
+		return "unreadable"
+	end if
+	my navNote("search field holds \"" & lastText & "\", not the query, after " & reads & " read(s)")
+	return "mismatch"
+end waitForSearchValue
 
 on settingsFrontmost()
 	try
@@ -1057,6 +1145,12 @@ on runSelfTest()
 	my check(report, "branchForMajor(14) is unsupported", my branchForMajor(14) is "unsupported")
 	my check(report, "usesDeepLink: 15 and 26 keep the iCloud pane and card", not my usesDeepLink(15) and not my usesDeepLink(26))
 	my check(report, "usesDeepLink: 27 and newer open the deep link", my usesDeepLink(27) and my usesDeepLink(28))
+	-- Accessibility.
+	my check(report, "isAccessibilityError: -25211 and -1719 mean no Accessibility; a timeout or a missing process does not", my isAccessibilityError(-25211) and my isAccessibilityError(-1719) and not my isAccessibilityError(-1712) and not my isAccessibilityError(-1728))
+	my check(report, "accessibilityFailure: from Alfred it names Alfred, from a terminal the app that runs osascript", (my accessibilityFailure(true)) starts with "Failed: Alfred needs Accessibility permission" and (my accessibilityFailure(false)) starts with "Failed: the app that runs osascript")
+	my check(report, "accessibilityFailure: both lines name the Accessibility pane and fit on one line", (my accessibilityFailure(true)) contains "Privacy & Security > Accessibility" and (my accessibilityFailure(false)) contains "Privacy & Security > Accessibility" and (my accessibilityFailure(true)) does not contain linefeed)
+	set t0 to current date
+	my check(report, "accessibilityGranted returns a boolean within its 5 s bound", class of (my accessibilityGranted()) is boolean and ((current date) - t0) ≤ 6)
 	-- Deep link.
 	set linkInfo to my resolveLink()
 	my check(report, "resolveLink finds a System Settings deep link (" & (item 2 of linkInfo) & ")", (item 1 of linkInfo) starts with "x-apple.systempreferences:")
@@ -1069,6 +1163,7 @@ on runSelfTest()
 	my check(report, "parseArgs: no arguments give an empty label", my parseArgs({}, "") = {"create", ""} and my parseArgs({"--create"}, "") = {"create", ""})
 	my check(report, "parseArgs: --view <query> trims the query", my parseArgs({"--view", "  net flix "}, "") = {"view", "net flix"})
 	my check(report, "parseArgs: --view alone opens the sheet", my parseArgs({"--view"}, "") = {"view", ""})
+	my check(report, "parseArgs: an unquoted label or query is joined, not cut at the first word", my parseArgs({"My", "Label"}, "") = {"create", "My Label"} and my parseArgs({"--create", "My", "Label"}, "") = {"create", "My Label"} and my parseArgs({"--view", "net", "flix"}, "") = {"view", "net flix"})
 	my check(report, "parseArgs: --selftest, --version, --help, and -h", my parseArgs({"--selftest"}, "") = {"selftest", ""} and my parseArgs({"--version"}, "") = {"version", ""} and my parseArgs({"--help"}, "") = {"help", ""} and my parseArgs({"-h"}, "") = {"help", ""})
 	my check(report, "parseArgs from Alfred: hide takes the query as the label, even one that looks like a flag", my parseArgs({"--help"}, "create") = {"create", "--help"} and my parseArgs({}, "create") = {"create", ""})
 	my check(report, "parseArgs from Alfred: hide-view trims the query and ignores flags", my parseArgs({" --view x "}, "view") = {"view", "--view x"} and my parseArgs({}, "view") = {"view", ""})
@@ -1086,6 +1181,8 @@ on runSelfTest()
 	my check(report, "typeQueryPlan: without focus no keys and no success, even when the write stuck", my typeQueryPlan(true, false, true) is "no focus" and my typeQueryPlan(false, false, true) is "no focus")
 	my check(report, "typeQueryPlan: no keys while System Settings is not in front", my typeQueryPlan(true, true, false) is "not in front")
 	my check(report, "typeQueryPlan: focused, write stuck → nudge; write lost → type", my typeQueryPlan(true, true, true) is "nudge" and my typeQueryPlan(false, true, true) is "type")
+	my check(report, "searchCheck: the query is a match; an emptied or doubled query is not; a failed read is unreadable", my searchCheck("net", "net") is "match" and my searchCheck("", "net") is "mismatch" and my searchCheck("netnet", "net") is "mismatch" and my searchCheck(missing value, "net") is "unreadable")
+	my check(report, "searchFieldValue never throws: missing value for a non-element", my searchFieldValue(missing value) is missing value)
 	-- Failure line, with the capture counted and skipped (captureSkipped).
 	set navLog to {"step one"}
 	set navStart to missing value
@@ -1136,6 +1233,13 @@ on runSelfTest()
 	my check(report, "looksLikeAddress rejects text with spaces", not my looksLikeAddress("a b@icloud.com"))
 	my check(report, "looksLikeAddress rejects empty", not my looksLikeAddress(""))
 	my check(report, "looksLikeAddress rejects text with a linefeed", not my looksLikeAddress("a@b.c" & linefeed & "d@e.f"))
+	my check(report, "looksLikeAddress rejects a CR, a tab, or another control character", not my looksLikeAddress("a@b.c" & (character id 13)) and not my looksLikeAddress("a@b.c" & tab & "x") and not my looksLikeAddress("a@b" & (character id 1) & ".c"))
+	my check(report, "looksLikeAddress rejects a missing local part, two @, and a dot at either end of the domain", not my looksLikeAddress("@.") and not my looksLikeAddress("@b.c") and not my looksLikeAddress("a@b@c.d") and not my looksLikeAddress("a@.bc") and not my looksLikeAddress("a@bc."))
+	my check(report, "looksLikeAddress rejects text longer than any address", not my looksLikeAddress((my repeatText("a", 250)) & "@b.cd"))
+	my check(report, "createOutcome: a new address on the clipboard is success", my createOutcome("old", "x.y@icloud.com", "") is "")
+	my check(report, "createOutcome: an address that only changed case is new", my createOutcome("X.Y@icloud.com", "x.y@icloud.com", "") is "")
+	my check(report, "createOutcome: an unchanged clipboard, with and without an address on the sheet", my createOutcome("a@b.c", "a@b.c", "") is "the flow finished but the clipboard did not change" and my createOutcome("a@b.c", "a@b.c", "s@b.c") is "the address s@b.c was shown but nothing new was copied to the clipboard")
+	my check(report, "createOutcome: a clipboard that changed to something that is not an address says so", my createOutcome("old", "Shop", "") is "the flow finished but the clipboard holds no address" and my createOutcome("old", "Shop", "s@b.c") is "the address s@b.c was shown but the clipboard holds no address")
 	my check(report, "addressShownIn is best effort: returns \"\" instead of throwing on a non-element", my addressShownIn(missing value) is "")
 	my check(report, "name tables are non-empty", ((count of kCreateNames) > 0 and (count of kContinueNames) > 0 and (count of kCopyNames) > 0 and (count of kDoneNames) > 0))
 	my check(report, "scriptDir() is a directory", my fileExists(my scriptDir(), "-d"))
@@ -1166,6 +1270,14 @@ on fileExists(posixPath, testFlag)
 	return (do shell script "test " & testFlag & " " & quoted form of posixPath & " && echo yes || echo no") is "yes"
 end fileExists
 
+on repeatText(t, n)
+	set s to ""
+	repeat n times
+		set s to s & t
+	end repeat
+	return s
+end repeatText
+
 on allStartWith(textList, prefix)
 	repeat with t in textList
 		if (t as text) does not start with prefix then return false
@@ -1187,6 +1299,37 @@ on branchForMajor(major)
 	if major is 15 then return "sequoia"
 	return "unsupported"
 end branchForMajor
+
+-- True unless System Events refuses this process's UI reads for lack of the Accessibility permission, which macOS
+-- grants per app: Alfred, or the terminal app that runs osascript. Without it every UI read fails, and the waits,
+-- which treat a failed read as "not on screen yet", end in a 10 s timeout that names the wrong step ("Timeout
+-- waiting for System Settings window"). The probe reads the Dock, which always runs. Any other error (no Dock
+-- process, a timeout) counts as granted, so this check never blocks a run that would work.
+on accessibilityGranted()
+	try
+		with timeout of 5 seconds
+			tell application "System Events" to count UI elements of application process "Dock"
+		end timeout
+	on error number errNum
+		return not my isAccessibilityError(errNum)
+	end try
+	return true
+end accessibilityGranted
+
+-- Pure: true for the error numbers of a UI read without the Accessibility permission ("osascript is not allowed
+-- assistive access"): -25211 on macOS 27, -1719 on older releases.
+on isAccessibilityError(errNum)
+	return errNum is in {-25211, -1719}
+end isAccessibilityError
+
+-- Pure: the Failed: line for a missing Accessibility permission. fromAlfred: the run came from Alfred, which then
+-- needs the permission; from a terminal it is the terminal app. An Alfred upgrade can leave a stale entry that is
+-- on but no longer works, hence the remove-and-add hint.
+on accessibilityFailure(fromAlfred)
+	set paneName to "System Settings > Privacy & Security > Accessibility"
+	if fromAlfred then return "Failed: Alfred needs Accessibility permission to click through System Settings. Turn on Alfred under " & paneName & " (if it is already on, remove it and add it again), then try again."
+	return "Failed: the app that runs osascript (for example your terminal app) needs Accessibility permission to click through System Settings. Turn it on under " & paneName & ", then try again."
+end accessibilityFailure
 
 -- Directory this script lives in (works from Alfred External Script and from `osascript path`).
 on scriptDir()
@@ -1230,14 +1373,40 @@ on clipboardText()
 	end try
 end clipboardText
 
+-- Pure: one local part, one "@", and a domain with a dot inside it; no blank or control character anywhere.
+-- Longer than 254 characters (the longest valid address) is not an address, which also keeps a large clipboard
+-- from being scanned.
 on looksLikeAddress(t)
-	if t is "" then return false
-	if t does not contain "@" then return false
-	if t does not contain "." then return false
-	if t contains " " then return false
-	if t contains linefeed then return false
+	set t to t as text
+	if t is "" or (length of t) > 254 then return false
+	repeat with n from 1 to 32
+		if t contains (character id n) then return false
+	end repeat
+	if t contains (character id 127) then return false
+	set AppleScript's text item delimiters to "@"
+	set parts to text items of t
+	set AppleScript's text item delimiters to ""
+	if (count of parts) is not 2 then return false
+	set domainPart to item 2 of parts
+	if (item 1 of parts) is "" or domainPart does not contain "." then return false
+	if domainPart starts with "." or domainPart ends with "." then return false
 	return true
 end looksLikeAddress
+
+-- Pure: why a finished create flow did not succeed, "" when it did (a new address is on the clipboard).
+-- Compared with case: a clipboard that only changed case still changed.
+on createOutcome(clipBefore, clipAfter, shownAddress)
+	considering case
+		set unchanged to (clipAfter is clipBefore)
+	end considering
+	if not unchanged and my looksLikeAddress(clipAfter) then return ""
+	if unchanged then
+		if shownAddress is not "" then return "the address " & shownAddress & " was shown but nothing new was copied to the clipboard"
+		return "the flow finished but the clipboard did not change"
+	end if
+	if shownAddress is not "" then return "the address " & shownAddress & " was shown but the clipboard holds no address"
+	return "the flow finished but the clipboard holds no address"
+end createOutcome
 
 ----------------------------------------------------------------------
 -- WAITS AND LOOKUPS

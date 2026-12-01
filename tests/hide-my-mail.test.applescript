@@ -20,7 +20,7 @@ property results : {}
 property srcScpt : "" -- compiled copy of the script under test
 property selfScpt : "" -- compiled copy of this file, for the subprocess tests
 property workDir : ""
-property kSubEnvClear : "/usr/bin/env -u hide_my_email_mode -u hide_my_email_url "
+property kSubEnvClear : "/usr/bin/env -u hide_my_email_mode -u hide_my_email_url -u alfred_version "
 
 on run argv
 	if (count of argv) ≥ 1 and (item 1 of argv) is "--sub" then return my subRun(argv)
@@ -39,7 +39,7 @@ on run argv
 	set results to {}
 	-- The resolveLink and `on run` tests set these per case; an inherited value would change their results.
 	my check("environment: hide_my_email_mode and hide_my_email_url are unset (tests/headless.sh clears them)", (system attribute "hide_my_email_mode") is "" and (system attribute "hide_my_email_url") is "")
-	repeat with groupName in {"pure", "prepareRun", "routing", "create", "view", "searchSheet", "waits", "bringToFront", "quit", "tile", "deepLink", "capture", "resolveLink", "runGlue"}
+	repeat with groupName in {"pure", "prepareRun", "routing", "create", "view", "searchSheet", "typeQuery", "waits", "bringToFront", "quit", "tile", "deepLink", "capture", "resolveLink", "runGlue"}
 		set groupName to groupName as text
 		try
 			if groupName is "pure" then my testPure()
@@ -48,6 +48,7 @@ on run argv
 			if groupName is "create" then my testCreate()
 			if groupName is "view" then my testView()
 			if groupName is "searchSheet" then my testSearchSheet()
+			if groupName is "typeQuery" then my testTypeQuery()
 			if groupName is "waits" then my testWaits()
 			if groupName is "bringToFront" then my testBringToFront()
 			if groupName is "quit" then my testQuit()
@@ -101,9 +102,13 @@ on newFlowFake()
 		property lastContext : ""
 		property searchResult : "SEARCHED"
 		property useRealOpen : false -- the routing tests run the real openHideMyEmailSheet over the fakes below
+		property axGranted : true -- accessibilityGranted; true keeps the flows running where Accessibility is off (CI)
 		on majorVersion()
 			return fakeMajor
 		end majorVersion
+		on accessibilityGranted()
+			return axGranted
+		end accessibilityGranted
 		on resolveLink()
 			my logCall("resolveLink")
 			return fakeLink
@@ -168,6 +173,7 @@ on newSearchFake()
 		property parent : rec
 		property fieldSeq : {"FIELD"} -- findSearchField / waitForSearchField results; the last one repeats
 		property typeError : ""
+		property typeResult : "match" -- what typeQuery returns: "match" or "unreadable"
 		property sheetSeq : {false} -- hideMyEmailSheetOpen results
 		property labelSeq : {0} -- labelFieldSheet results
 		property gridSeq : {{}} -- hideMyEmailCandidates results
@@ -187,6 +193,7 @@ on newSearchFake()
 		on typeQuery(searchField, queryText)
 			my logCall("type " & searchField & " " & queryText)
 			if typeError is not "" then error typeError
+			return typeResult
 		end typeQuery
 		on hideMyEmailSheetOpen()
 			my logCall("sheet?")
@@ -217,6 +224,37 @@ on newSearchFake()
 	end script
 	return SearchFake
 end newSearchFake
+
+-- typeQuery: the real handler and its guards run; the System Events work below it is faked, so no key is ever sent.
+on newTypeFake()
+	set rec to my newRecorder()
+	script TypeFake
+		property parent : rec
+		property frontSeq : {true} -- bringSettingsToFront results; the last one repeats
+		property writeResult : {true, true} -- writeSearchField: {write stuck, field focused}
+		property valueSeq : {"net"} -- searchFieldValue results; the last one repeats
+		on bringSettingsToFront()
+			my logCall("front")
+			set v to item 1 of frontSeq
+			if (count of frontSeq) > 1 then set frontSeq to rest of frontSeq
+			return v
+		end bringSettingsToFront
+		on writeSearchField(searchField, queryText)
+			my logCall("write " & queryText)
+			return writeResult
+		end writeSearchField
+		on sendSearchKeys(plan, queryText)
+			my logCall("keys " & plan & " " & queryText)
+		end sendSearchKeys
+		on searchFieldValue(searchField)
+			my logCall("read")
+			set v to item 1 of valueSeq
+			if (count of valueSeq) > 1 then set valueSeq to rest of valueSeq
+			return v
+		end searchFieldValue
+	end script
+	return TypeFake
+end newTypeFake
 
 -- quitSystemSettings and waitUntilGone: the process checks and signals are faked.
 on newQuitFake()
@@ -388,7 +426,8 @@ on testPure()
 	my check("looksLikeAddress rejects text without @", not f's looksLikeAddress("x.icloud.com"))
 	my check("looksLikeAddress rejects text without a dot", not f's looksLikeAddress("x@icloud"))
 
-	my checkEq("parseArgs from a terminal: --view keeps only the first query argument", f's parseArgs({"--view", "a", "b"}, ""), {"view", "a"})
+	my checkEq("parseArgs from a terminal: --view joins an unquoted query and trims it", f's parseArgs({"--view", "a", "b "}, ""), {"view", "a b"})
+	my checkEq("parseArgs from Alfred: only the query is read, even if more arguments came", f's parseArgs({"a", "b"}, "create"), {"create", "a"})
 	my checkEq("parseArgs from a terminal: --create keeps the label's own spaces", f's parseArgs({"--create", "  two  words "}, ""), {"create", "  two  words "})
 	my checkEq("parseArgs from Alfred: hide keeps the label as typed", f's parseArgs({" Café ✉︎ \"x\" it's "}, "create"), {"create", " Café ✉︎ \"x\" it's "})
 	my checkEq("parseArgs from Alfred: hide-view with a blank query only opens the list", f's parseArgs({"   "}, "view"), {"view", ""})
@@ -408,6 +447,10 @@ on testPure()
 		end repeat
 	end repeat
 	my checkEq("typeQueryPlan truth table (wrote, focus, front)", plans, {"nudge", "not in front", "no focus", "not in front", "type", "not in front", "no focus", "not in front"})
+
+	my checkEq("searchCheck: the query, in any case, is a match", {f's searchCheck("net", "net"), f's searchCheck("NET", "net")}, {"match", "match"})
+	my checkEq("searchCheck: an emptied, doubled, or padded query is a mismatch", {f's searchCheck("", "net"), f's searchCheck("netnet", "net"), f's searchCheck("net ", "net")}, {"mismatch", "mismatch", "mismatch"})
+	my checkEq("searchCheck: a failed read is unreadable", f's searchCheck(missing value, "net"), "unreadable")
 
 	my checkEq("fieldLookupStep: headings and images are leaves", {f's fieldLookupStep("AXHeading"), f's fieldLookupStep("AXImage")}, {"skip", "skip"})
 	my checkEq("fieldLookupStep: an unknown role is entered", f's fieldLookupStep("AXSomethingNew"), "enter")
@@ -444,6 +487,17 @@ on testPrepareRun()
 
 	set f to my newFlowFake()
 	my checkEq("prepareRun(14): unsupported, names the version and the old release", f's prepareRun(14), "Failed: Hide My Mail v" & (kVersion of f) & " needs macOS Sequoia 15 or later (this Mac runs macOS 14). On macOS Sonoma 14, use release v.1.1.")
+
+	-- Without Accessibility every UI read fails; the run must stop here with that cause, not time out later.
+	set f to my newFlowFake()
+	set axGranted of f to false
+	set r to f's prepareRun(27)
+	my check("prepareRun(27) without Accessibility: the Accessibility line", r is f's accessibilityFailure(true) or r is f's accessibilityFailure(false))
+	my checkEq("prepareRun(27) without Accessibility: stops before the link is read", calls of f, {})
+
+	set f to my newFlowFake()
+	set axGranted of f to false
+	my check("prepareRun(14) without Accessibility: the unsupported line comes first", f's prepareRun(14) starts with "Failed: Hide My Mail v")
 end testPrepareRun
 
 on testRouting()
@@ -500,7 +554,12 @@ on testCreate()
 	set f to my newFlowFake()
 	set clipSeq of f to {"old", "Shop"}
 	set r to f's createAddress("Shop")
-	my check("create: a clipboard that changed to something that is not an address is a failure", r starts with "Failed: " and (calls of f) contains "capture")
+	my check("create: a clipboard that changed to something that is not an address says so", r starts with "Failed: the flow finished but the clipboard holds no address. Diagnosis saved")
+	my checkEq("create: ... and is captured before the final quit", calls of f, {"quit true", "open 26", "runTahoe Shop", "capture", "quit true"})
+
+	set f to my newFlowFake()
+	set clipSeq of f to {"old", "abc@icloud.com" & (character id 13)}
+	my check("create: an address with a trailing CR on the clipboard is not a success", f's createAddress("Shop") starts with "Failed: ")
 
 	set f to my newFlowFake()
 	set openError of f to "Timeout waiting for iCloud pane (window: )"
@@ -532,6 +591,13 @@ on testCreate()
 	set r to f's createAddress("Shop")
 	my check("create on 27 without a link: the no-link line", r starts with "Failed: no Hide My Email link set.")
 	my checkEq("create on 27 without a link: System Settings is never touched", calls of f, {"resolveLink"})
+
+	set f to my newFlowFake()
+	set fakeMajor of f to 27
+	set axGranted of f to false
+	set r to f's createAddress("Shop")
+	my check("create without Accessibility: the Accessibility line, not a timeout or a diagnosis", r contains "needs Accessibility permission" and r does not contain "Timeout" and r does not contain "iagnosis")
+	my checkEq("create without Accessibility: System Settings is never touched and no diagnosis is captured", calls of f, {})
 end testCreate
 
 ----------------------------------------------------------------------
@@ -567,6 +633,13 @@ on testView()
 	set fakeMajor of f to 14
 	f's viewAddresses("net")
 	my checkEq("view on 14: System Settings is never touched", calls of f, {})
+
+	set f to my newFlowFake()
+	set fakeMajor of f to 27
+	set axGranted of f to false
+	set r to f's viewAddresses("net")
+	my check("view without Accessibility: the Accessibility line, not a timeout or a diagnosis", r contains "needs Accessibility permission" and r does not contain "Timeout" and r does not contain "iagnosis")
+	my checkEq("view without Accessibility: System Settings is not asked to quit and no diagnosis is captured", calls of f, {})
 end testView
 
 ----------------------------------------------------------------------
@@ -602,7 +675,93 @@ on testSearchSheet()
 	on error e
 		my checkEq("searchSheet passes a typeQuery error on", e, "System Settings was not in front, so the query was not typed")
 	end try
+
+	set f to my newSearchFake()
+	set typeResult of f to "unreadable"
+	my checkEq("searchSheet: a field that cannot be read back is reported as typed, not searched", f's searchSheet("net", 27), "Opened Hide My Email and typed \"net\" into the search field, but could not read it back to check it.")
 end testSearchSheet
+
+----------------------------------------------------------------------
+-- typeQuery: no key without System Settings in front and a focused field; "searched" only once read back
+----------------------------------------------------------------------
+
+on testTypeQuery()
+	set notInFront to "System Settings was not in front, so the query was not typed"
+	set noFocus to "the search field did not take focus, so the list may not be filtered"
+	set notKept to "the search field did not keep the query after the keys, so the list may not be filtered"
+
+	-- {label, front results, write result, expected error}: every case where no key may be sent.
+	set cases to {¬
+		{"not in front after the write", {true, false}, {true, true}, notInFront}, ¬
+		{"not in front, field not focused either", {false}, {true, false}, notInFront}, ¬
+		{"field not focused after a write that stuck", {true}, {true, false}, noFocus}, ¬
+		{"field not focused and the write lost", {true}, {false, false}, noFocus}}
+	repeat with c in cases
+		set f to my newTypeFake()
+		set frontSeq of f to item 2 of c
+		set writeResult of f to item 3 of c
+		set e to ""
+		try
+			f's typeQuery("FIELD", "net")
+		on error e
+		end try
+		my checkEq("typeQuery, " & item 1 of c & ": fails", e, item 4 of c)
+		my checkEq("typeQuery, " & item 1 of c & ": no key sent", my countPrefix(calls of f, "keys "), 0)
+	end repeat
+
+	-- Write stuck, focused, in front: one nudge, after the second front check, then the read-back.
+	set f to my newTypeFake()
+	my checkEq("typeQuery, write stuck: the field read back holds the query", f's typeQuery("FIELD", "net"), "match")
+	my checkEq("typeQuery, write stuck: front, write, front again, one nudge, read", calls of f, {"front", "write net", "front", "keys nudge net", "read"})
+
+	-- Write lost: the query is typed, and early reads that still show the old text are waited out.
+	set f to my newTypeFake()
+	set writeResult of f to {false, true}
+	set valueSeq of f to {"", "ne", "net"}
+	my checkEq("typeQuery, write lost: typed, then read back", f's typeQuery("FIELD", "net"), "match")
+	my checkEq("typeQuery, write lost: one keystroke of the query", my countPrefix(calls of f, "keys type net"), 1)
+	my checkEq("typeQuery, write lost: read until the field holds the query", my countOf(calls of f, "read"), 3)
+
+	-- The keys left the field empty, or with the query twice: a failure, not "searched".
+	repeat with leftOver in {"", "netnet", "net "}
+		set f to my newTypeFake()
+		set kCheckTicks of f to 3
+		set valueSeq of f to {contents of leftOver}
+		set e to ""
+		try
+			f's typeQuery("FIELD", "net")
+		on error e
+		end try
+		my checkEq("typeQuery: a field left holding \"" & leftOver & "\" fails", e, notKept)
+		my check("typeQuery: ... and the log says what the field held", my navTail(f) starts with ("search field holds \"" & leftOver & "\""))
+	end repeat
+
+	-- A field that cannot be read back: typed, but not claimed as searched.
+	set f to my newTypeFake()
+	set kCheckTicks of f to 3
+	set valueSeq of f to {missing value}
+	my checkEq("typeQuery: a field that cannot be read back is \"unreadable\"", f's typeQuery("FIELD", "net"), "unreadable")
+	my check("typeQuery: ... read at most kCheckTicks times", my countOf(calls of f, "read") ≤ 3)
+
+	-- One unreadable read among text reads still counts the text.
+	set f to my newTypeFake()
+	set kCheckTicks of f to 3
+	set valueSeq of f to {"x", missing value}
+	set e to ""
+	try
+		f's typeQuery("FIELD", "net")
+	on error e
+	end try
+	my checkEq("typeQuery: text, then unreadable reads, is still a mismatch", e, notKept)
+end testTypeQuery
+
+on countPrefix(lst, prefix)
+	set n to 0
+	repeat with x in lst
+		if (contents of x) starts with prefix then set n to n + 1
+	end repeat
+	return n
+end countPrefix
 
 ----------------------------------------------------------------------
 -- Wait loops (real loops over faked probes)
@@ -754,6 +913,30 @@ on testTile()
 	end try
 	my checkEq("tile: exactly kMaxPresses presses before giving up", count of (pressed of f), kMaxPresses of f)
 
+	-- A card that renders near the end of the first kCardWaitTicks still gets every press (it once got 2 of 3).
+	set f to my newTileFake()
+	set kCardWaitTicks of f to 5
+	set gridSeq of f to {{}, {}, {}, {hme & "#1"}}
+	set sheetSeq of f to {false}
+	try
+		f's pressHideMyEmailTile(3, true)
+	end try
+	my checkEq("tile: a card that appears late still gets kMaxPresses presses", count of (pressed of f), kMaxPresses of f)
+
+	-- A card that does not come back after a lost press: give up once kCardWaitTicks pass without it.
+	set f to my newTileFake()
+	set kCardWaitTicks of f to 5
+	set gridSeq of f to {{hme & "#1"}, {}}
+	set sheetSeq of f to {false}
+	try
+		f's pressHideMyEmailTile(3, true)
+		my check("tile: a card that never comes back after a lost press is a failure", false)
+	on error e
+		my checkEq("tile: a card that never comes back after a lost press is a failure", e, "Timeout waiting for Hide My Email sheet (after pressing " & hme & ")")
+	end try
+	my checkEq("tile: ... after the one press", count of (pressed of f), 1)
+	my check("tile: ... without falling back to the sheet-shape pass", (calls of f) does not contain "settle")
+
 	-- A slow sheet is waited for, never pressed through.
 	set f to my newTileFake()
 	set sheetSeq of f to {false, true}
@@ -792,7 +975,9 @@ on testTile()
 	my check("tile: ... without the sheet-shape pass", (calls of f) does not contain "settle")
 
 	-- Pass 2, unknown locale: cards last to first, the first sheet of Hide My Email's shape wins.
+	-- kCardWaitTicks is shortened: pass 1 only has to find no known id.
 	set f to my newTileFake()
+	set kCardWaitTicks of f to 3
 	set gridSeq of f to {{"six-pack-card-A#1", "six-pack-card-B#1", "six-pack-card-C#1"}}
 	set shapeIds of f to {"six-pack-card-B"}
 	my checkEq("tile, unknown locale: finds the card by its sheet's shape", f's pressHideMyEmailTile(3, true), "six-pack-card-B")
@@ -801,6 +986,7 @@ on testTile()
 	my checkEq("tile, unknown locale: waits for a settled grid once", my countOf(calls of f, "settle"), 1)
 
 	set f to my newTileFake()
+	set kCardWaitTicks of f to 3
 	set gridSeq of f to {{"six-pack-card-A#1", "six-pack-card-B#1"}}
 	try
 		f's pressHideMyEmailTile(3, true)
@@ -946,6 +1132,9 @@ on testRunGlue()
 		{"hide_my_email_mode=create", {"--selftest"}, "CREATE:[--selftest]"}, ¬
 		{"hide_my_email_mode=create", {""}, noLabel}, ¬
 		{"hide_my_email_mode=create", {}, noLabel}, ¬
+		{"hide_my_email_mode=create", {"   "}, noLabel}, ¬
+		{"hide_my_email_mode=create", {tab & " "}, noLabel}, ¬
+		{"hide_my_email_mode=create", {"  Shop "}, "CREATE:[  Shop ]"}, ¬
 		{"hide_my_email_mode=view", {"  net flix "}, "VIEW:[net flix]"}, ¬
 		{"hide_my_email_mode=view", {"--help"}, "VIEW:[--help]"}, ¬
 		{"hide_my_email_mode=view", {""}, "VIEW:[]"}, ¬
@@ -955,6 +1144,8 @@ on testRunGlue()
 		{"", {"--view", "q"}, "VIEW:[q]"}, ¬
 		{"", {"Shop"}, "CREATE:[Shop]"}, ¬
 		{"", {"--create", "Shop"}, "CREATE:[Shop]"}, ¬
+		{"", {"My", "Label"}, "CREATE:[My Label]"}, ¬
+		{"", {"--create", "  "}, noLabel}, ¬
 		{"", {}, noLabel}}
 	repeat with c in cases
 		set envText to item 1 of c
@@ -962,6 +1153,10 @@ on testRunGlue()
 		set r to my sub(envText, {"run", srcScpt} & argvList)
 		my checkEq("on run with [" & envText & "] and argv " & my showValue(argvList), r, item 3 of c)
 	end repeat
+
+	-- prepareRun reads alfred_version to name the app that needs Accessibility.
+	my checkEq("prepareRun without Accessibility from Alfred (alfred_version set) names Alfred", my sub("alfred_version=6.0.3", {"ax", srcScpt}), f's accessibilityFailure(true))
+	my checkEq("prepareRun without Accessibility from a terminal names the app that runs osascript", my sub("", {"ax", srcScpt}), f's accessibilityFailure(false))
 end testRunGlue
 
 -- Runs this harness in a fresh osascript with a clean environment plus envText, for the code that reads
@@ -980,11 +1175,23 @@ end sub
 
 -- --sub run <scpt> [argv…]: the script's own `on run`, with the mode handlers replaced by markers.
 -- --sub link <scpt> <dir>: resolveLink with the workflow folder at dir.
+-- --sub ax <scpt>: prepareRun(26) with the Accessibility check failing.
 on subRun(argv)
 	set lib to load script (POSIX file (item 3 of argv))
 	if (item 2 of argv) is "link" then return my linkSub(lib, item 4 of argv)
+	if (item 2 of argv) is "ax" then return my axSub(lib)
 	return my runSub(lib, argv)
 end subRun
+
+on axSub(lib)
+	script AxSub
+		property parent : lib
+		on accessibilityGranted()
+			return false
+		end accessibilityGranted
+	end script
+	return AxSub's prepareRun(26)
+end axSub
 
 on linkSub(lib, dirPath)
 	script LinkSub
