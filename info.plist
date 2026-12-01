@@ -12,6 +12,45 @@
 		<array>
 			<dict>
 				<key>destinationuid</key>
+				<string>F2F0C76F-A1F6-4AD4-B30B-BCD170A0A3C9</string>
+				<key>modifiers</key>
+				<integer>0</integer>
+				<key>modifiersubtext</key>
+				<string></string>
+				<key>vitoclose</key>
+				<false/>
+			</dict>
+		</array>
+		<key>992451FE-A84F-4B2E-9D9F-A5E83FDB2D5B</key>
+		<array>
+			<dict>
+				<key>destinationuid</key>
+				<string>AC04F4E8-31B4-482D-A1BA-FADCC7CCDC77</string>
+				<key>modifiers</key>
+				<integer>0</integer>
+				<key>modifiersubtext</key>
+				<string></string>
+				<key>vitoclose</key>
+				<false/>
+			</dict>
+		</array>
+		<key>D83491E3-25AC-45D9-944C-8C2EBBA78FDF</key>
+		<array>
+			<dict>
+				<key>destinationuid</key>
+				<string>992451FE-A84F-4B2E-9D9F-A5E83FDB2D5B</string>
+				<key>modifiers</key>
+				<integer>0</integer>
+				<key>modifiersubtext</key>
+				<string></string>
+				<key>vitoclose</key>
+				<false/>
+			</dict>
+		</array>
+		<key>F2F0C76F-A1F6-4AD4-B30B-BCD170A0A3C9</key>
+		<array>
+			<dict>
+				<key>destinationuid</key>
 				<string>AC04F4E8-31B4-482D-A1BA-FADCC7CCDC77</string>
 				<key>modifiers</key>
 				<integer>0</integer>
@@ -38,7 +77,7 @@
 	<key>createdby</key>
 	<string>Klizzy</string>
 	<key>description</key>
-	<string>Create an iCloud Hide My Email address and copy it to your clipboard</string>
+	<string>Create an iCloud Hide My Email address and copy it to your clipboard, or search the addresses you have</string>
 	<key>disabled</key>
 	<false/>
 	<key>name</key>
@@ -63,6 +102,67 @@
 			<string>alfred.workflow.input.keyword</string>
 			<key>uid</key>
 			<string>945D000B-B6C8-4E7F-8C2C-26AF2A880B0F</string>
+			<key>version</key>
+			<integer>1</integer>
+		</dict>
+		<dict>
+			<key>config</key>
+			<dict>
+				<key>argumenttype</key>
+				<integer>1</integer>
+				<key>keyword</key>
+				<string>{var:view_keyword}</string>
+				<key>subtext</key>
+				<string>Type part of a label or address to search for it, or nothing to open the list.</string>
+				<key>text</key>
+				<string>Search your Hide My Email addresses</string>
+				<key>withspace</key>
+				<true/>
+			</dict>
+			<key>type</key>
+			<string>alfred.workflow.input.keyword</string>
+			<key>uid</key>
+			<string>D83491E3-25AC-45D9-944C-8C2EBBA78FDF</string>
+			<key>version</key>
+			<integer>1</integer>
+		</dict>
+		<dict>
+			<key>config</key>
+			<dict>
+				<key>argument</key>
+				<string>{query}</string>
+				<key>passthroughargument</key>
+				<false/>
+				<key>variables</key>
+				<dict>
+					<key>hide_my_email_mode</key>
+					<string>create</string>
+				</dict>
+			</dict>
+			<key>type</key>
+			<string>alfred.workflow.utility.argument</string>
+			<key>uid</key>
+			<string>F2F0C76F-A1F6-4AD4-B30B-BCD170A0A3C9</string>
+			<key>version</key>
+			<integer>1</integer>
+		</dict>
+		<dict>
+			<key>config</key>
+			<dict>
+				<key>argument</key>
+				<string>{query}</string>
+				<key>passthroughargument</key>
+				<false/>
+				<key>variables</key>
+				<dict>
+					<key>hide_my_email_mode</key>
+					<string>view</string>
+				</dict>
+			</dict>
+			<key>type</key>
+			<string>alfred.workflow.utility.argument</string>
+			<key>uid</key>
+			<string>992451FE-A84F-4B2E-9D9F-A5E83FDB2D5B</string>
 			<key>version</key>
 			<integer>1</integer>
 		</dict>
@@ -119,7 +219,7 @@
 ![Hide-My-Mail.png](icon.png)
 
 
-🎩 Create an iCloud Hide My Email address with your own label from Alfred, and get it copied to your clipboard.
+🎩 Create an iCloud Hide My Email address with your own label from Alfred, and get it copied to your clipboard. Or open the addresses you have and search them.
 
 ## Showcase
 
@@ -133,7 +233,7 @@
 
 ---
 1. Download the latest `.alfredworkflow` file from the [releases page](https://github.com/Klizzy/alfred-hide-my-mail/releases).
-2. Double-click the downloaded file to import it into Alfred 5.
+2. Double-click the downloaded file to import it into Alfred.
 
 ## Usage
 
@@ -145,25 +245,35 @@
 
 The workflow opens System Settings, creates the address with your label, copies it to your clipboard, and closes System Settings again. If System Settings is already open, the workflow closes it first.
 
+To find an address you already have, type `hide-view` followed by part of its label or address, for example `hide-view newsletter`, and press `Enter`. The workflow opens Hide My Email in System Settings, searches it, and leaves it open. Type `hide-view` alone to only open the list. If System Settings is already open, `hide-view` asks it to quit first; if it does not quit (for example, because a dialog is waiting), close it yourself and try again.
+
 ## Requirements
 
 ---
 1. Alfred 5.1 or later
 2. Active [iCloud+](https://support.apple.com/guide/icloud/mm9d9012c9e8/icloud) subscription
-3. macOS Sequoia 15.x or Tahoe 26.x
+3. macOS Sequoia 15.x, Tahoe 26.x, or macOS 27.x
 4. Accessibility permission for Alfred (System Settings → Privacy &amp; Security → Accessibility)
+
+v2.1 is verified on macOS 27. It has not been tested on Sequoia and Tahoe yet: if it fails there, install [v2.0](https://github.com/Klizzy/alfred-hide-my-mail/releases/tag/v2.0), the last verified release there, and open a [GitHub issue](https://github.com/Klizzy/alfred-hide-my-mail/issues) with the diagnosis file.
 
 ## Diagnostics
 
 ---
-When it works, the notification shows the new address. When it fails, the notification starts with `Failed:` and names the step, and a diagnosis file is written to `~/Desktop/hide-my-mail-diagnosis.txt` (the next failure overwrites it). Check the file before you attach it to a GitHub issue: it can include Hide My Email addresses and labels that were on screen.
+When it works, the notification shows the new address. When it fails, the notification starts with `Failed:` and names the step, and a diagnosis file is written to `~/Desktop/hide-my-mail-diagnosis.txt` (the next failure overwrites it). Check the file before you attach it to a GitHub issue: it can include Hide My Email addresses, labels, and a search query that were on screen.
 
 If System Settings opens and nothing else happens, make sure Alfred is turned on under System Settings → Privacy &amp; Security → Accessibility.
+
+On macOS 27, if System Settings opens on the wrong page, Apple has probably moved Hide My Email: update the Hide My Email link (see Configuration).
 
 ## Configuration
 
 ---
-The default keyword is `hide`. To change it, open Alfred Preferences, go to `Workflows`, select `Hide My Mail`, and click `Configure Workflow`.
+To change these settings, open Alfred Preferences, go to `Workflows`, select `Hide My Mail`, and click `Configure Workflow`.
+
+- **Create keyword**: default `hide`.
+- **View keyword**: default `hide-view`.
+- **Hide My Email link**: the System Settings link that opens Hide My Email on macOS 27 and later. Update it if a macOS update makes the workflow stop on the wrong page.
 
 ## Why?
 
@@ -193,14 +303,39 @@ The main script is heavily inspired by a Shortcut created in [this Reddit thread
 		<key>945D000B-B6C8-4E7F-8C2C-26AF2A880B0F</key>
 		<dict>
 			<key>xpos</key>
+			<real>40</real>
+			<key>ypos</key>
+			<real>280</real>
+		</dict>
+		<key>992451FE-A84F-4B2E-9D9F-A5E83FDB2D5B</key>
+		<dict>
+			<key>note</key>
+			<string>hide-view: hide_my_email_mode = view</string>
+			<key>xpos</key>
 			<real>365</real>
 			<key>ypos</key>
-			<real>355</real>
+			<real>460</real>
+		</dict>
+		<key>D83491E3-25AC-45D9-944C-8C2EBBA78FDF</key>
+		<dict>
+			<key>xpos</key>
+			<real>40</real>
+			<key>ypos</key>
+			<real>430</real>
+		</dict>
+		<key>F2F0C76F-A1F6-4AD4-B30B-BCD170A0A3C9</key>
+		<dict>
+			<key>note</key>
+			<string>hide: hide_my_email_mode = create</string>
+			<key>xpos</key>
+			<real>365</real>
+			<key>ypos</key>
+			<real>310</real>
 		</dict>
 		<key>AC04F4E8-31B4-482D-A1BA-FADCC7CCDC77</key>
 		<dict>
 			<key>note</key>
-			<string>External Script — src/hide-my-mail.applescript (v2.0)</string>
+			<string>External Script — src/hide-my-mail.applescript (v2.1). The only Run Script: both keywords go through it, so Alfred runs them one at a time.</string>
 			<key>xpos</key>
 			<real>695</real>
 			<key>ypos</key>
@@ -224,15 +359,57 @@ The main script is heavily inspired by a Shortcut created in [this Reddit thread
 			<key>description</key>
 			<string>Type this in Alfred, followed by a label, to create an address</string>
 			<key>label</key>
-			<string>Keyword</string>
+			<string>Create keyword</string>
 			<key>type</key>
 			<string>textfield</string>
 			<key>variable</key>
 			<string>trigger_keyword</string>
 		</dict>
+		<dict>
+			<key>config</key>
+			<dict>
+				<key>default</key>
+				<string>hide-view</string>
+				<key>placeholder</key>
+				<string></string>
+				<key>required</key>
+				<false/>
+				<key>trim</key>
+				<true/>
+			</dict>
+			<key>description</key>
+			<string>Type this in Alfred, followed by part of a label or address, to open your addresses and search them</string>
+			<key>label</key>
+			<string>View keyword</string>
+			<key>type</key>
+			<string>textfield</string>
+			<key>variable</key>
+			<string>view_keyword</string>
+		</dict>
+		<dict>
+			<key>config</key>
+			<dict>
+				<key>default</key>
+				<string>x-apple.systempreferences:com.apple.systempreferences.AppleIDSettings?email/prefs/storage?root=APPLE_ACCOUNT&amp;path=ICLOUD_SERVICE/PRIVATE_EMAIL_MANAGE</string>
+				<key>placeholder</key>
+				<string>x-apple.systempreferences:...</string>
+				<key>required</key>
+				<false/>
+				<key>trim</key>
+				<true/>
+			</dict>
+			<key>description</key>
+			<string>macOS 27 and later: the System Settings link that opens Hide My Email. Update it if a macOS update moves the page.</string>
+			<key>label</key>
+			<string>Hide My Email link</string>
+			<key>type</key>
+			<string>textfield</string>
+			<key>variable</key>
+			<string>hide_my_email_url</string>
+		</dict>
 	</array>
 	<key>version</key>
-	<string>2.0</string>
+	<string>2.1</string>
 	<key>webaddress</key>
 	<string>https://github.com/Klizzy/alfred-hide-my-mail</string>
 </dict>
