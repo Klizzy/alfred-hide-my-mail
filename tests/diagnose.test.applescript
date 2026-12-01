@@ -62,7 +62,12 @@ on newRunFake()
 	script RunFake
 		property parent : lib
 		property dumpError : ""
+		property writeError : "" -- the write itself fails (disk full) after the file is open
 		property sinkDir : sink
+		on writeBody(fileRef, body)
+			if writeError is not "" then error writeError number -34
+			continue writeBody(fileRef, body)
+		end writeBody
 		on environmentSummary()
 			return "ENV"
 		end environmentSummary
@@ -187,6 +192,16 @@ on testRun()
 	run script f with parameters {"--capture", "ctx"}
 	my check("run: a dump error is written into the file, not lost", my sinkText(f, "report.txt") ends with (linefeed & "ERROR while dumping: System Events got an error: boom"))
 	my checkEq("run: the file is still written after a dump error", my sinkWrites(f), 1)
+
+	-- A failed write must fail the run: hide-my-mail.applescript then says no file was written, not "Diagnosis saved".
+	set f to my newRunFake()
+	set writeError of f to "Disk full."
+	try
+		set r to run script f with parameters {"--capture", "ctx"}
+		my check("run: a failed write fails the run instead of returning " & my showValue(r), false)
+	on error e number n
+		my checkEq("run: a failed write fails the run with the write's error", {e, n}, {"Disk full.", -34})
+	end try
 
 	repeat with bad in {"--bogus", "label", "--Capture-typo"}
 		set f to my newRunFake()
@@ -340,6 +355,29 @@ on testWriteReport()
 
 	f's writeReport({"E" & (character id 8209) & "Mail …"}, p)
 	my checkEq("writeReport writes UTF-8 (U+2011 and the ellipsis)", do shell script "od -An -tx1 " & quoted form of p & " | tr -d ' \\n'", "45e280914d61696c20e280a6")
+
+	-- The write fails after the file is open (disk full): the error reaches the caller, and the file is closed,
+	-- or a second open for writing in this process would fail with -49 (file already open).
+	script FailingWrite
+		property parent : f
+		on writeBody(fileRef, body)
+			error "Disk full." number -34
+		end writeBody
+	end script
+	set fullPath to workDir & "/full.txt"
+	try
+		FailingWrite's writeReport({"x"}, fullPath)
+		my check("writeReport passes a failed write on", false)
+	on error e number n
+		my checkEq("writeReport passes a failed write on", {e, n}, {"Disk full.", -34})
+	end try
+	try
+		set fh to open for access (POSIX file fullPath) with write permission
+		close access fh
+		my check("writeReport closes the file after a failed write", true)
+	on error e number n
+		my check("writeReport closes the file after a failed write (" & n & ": " & e & ")", false)
+	end try
 
 	set ro to workDir & "/read-only.txt"
 	do shell script "echo old > " & quoted form of ro & " && chmod 444 " & quoted form of ro

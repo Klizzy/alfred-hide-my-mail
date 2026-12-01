@@ -25,6 +25,8 @@ property kElideAbove : 12 -- containers with more children than this are shorten
 property kElideHead : 6 -- …to their first kElideHead children plus the last one
 property kMaxTimeouts : 3 -- AppleEvent timeouts (-1712) before the dump stops: System Settings is not answering
 property kDumpDeadline : 60 -- s; a longer dump stops, so a hung System Settings cannot hold back the notification
+property kSEPrefixStart : 4 -- "System Events" starts within this many characters of an error message (after a quote)…
+property kSEPrefixLength : 60 -- …and its prefix ends at a colon within this many characters (stripSEPrefix)
 
 property elementCount : 0
 property failedReads : 0
@@ -116,6 +118,7 @@ on runSelfTest()
 	my check(results, "shorten keeps short text", my shorten("abc", 10) is "abc")
 	my check(results, "shorten truncates with ellipsis", my shorten("abcdefghij", 5) is "abcde…")
 	my check(results, "shorten flattens newlines", my shorten("a" & linefeed & "b", 10) is "a b")
+	my check(results, "shorten flattens CR and CRLF to one space each", my shorten("a" & return & "b" & return & linefeed & "c", 10) is "a b c")
 	my check(results, "environmentSummary mentions macOS", my environmentSummary() contains "macOS ")
 	my check(results, "environmentSummary mentions Accessibility", my environmentSummary() contains "Accessibility")
 	set tmp to do shell script "mktemp"
@@ -137,6 +140,13 @@ on runSelfTest()
 	my check(results, "stripSEPrefix drops the English System Events prefix", my stripSEPrefix("System Events got an error: Invalid index.") is "Invalid index.")
 	my check(results, "stripSEPrefix keeps a message without prefix", my stripSEPrefix("Invalid index.") is "Invalid index.")
 	my check(results, "stripSEPrefix keeps a message that is only the prefix", my stripSEPrefix(seDe) is seDe)
+	-- Prefix shapes of other system languages; the wording is made up, the shape (quotes, no-break spaces, colon) is what counts.
+	set nbsp to character id 160
+	my check(results, "stripSEPrefix drops a prefix in « » quotes with no-break spaces around the colon", my stripSEPrefix("« System Events »" & nbsp & "a une erreur" & nbsp & ":" & nbsp & "Index non valable.") is "Index non valable.")
+	my check(results, "stripSEPrefix drops a prefix in curly quotes", my stripSEPrefix("“System Events” tiene un error: Índice no válido.") is "Índice no válido.")
+	my check(results, "stripSEPrefix drops a prefix that ends in a full-width colon", my stripSEPrefix("System Eventsでエラー" & (character id 65306) & "無効なインデックスです。") is "無効なインデックスです。")
+	my check(results, "stripSEPrefix keeps a message that names System Events later", my stripSEPrefix("Can't get window 1 of application \"System Events\": gone.") is "Can't get window 1 of application \"System Events\": gone.")
+	my check(results, "stripSEPrefix keeps a message whose first colon is past the prefix length", my stripSEPrefix("System Events " & my repeatText("x", 80) & ": y") starts with "System Events ")
 	my check(results, "errorTag keeps the useful part of a German timeout", my errorTag(-1712, seDe & "AppleEvent lieferte eine Zeitüberschreitung.") is "? [err -1712: AppleEvent lieferte eine Zeitüberschreitung.]")
 	my check(results, "shouldElide: long AXList", my shouldElide("AXList", 217))
 	my check(results, "shouldElide: long AXOutline", my shouldElide("AXOutline", 45))
@@ -299,12 +309,16 @@ on roleToClass(axRole)
 	return "UI element"
 end roleToClass
 
+-- One line, at most maxLen characters plus "…". CRLF, CR, and LF each become one space, so a value cannot break
+-- the one-element-per-line format.
 on shorten(t, maxLen)
 	set s to t as text
-	set AppleScript's text item delimiters to linefeed
-	set parts to text items of s
-	set AppleScript's text item delimiters to " "
-	set s to parts as text
+	repeat with brk in {return & linefeed, return, linefeed}
+		set AppleScript's text item delimiters to (brk as text)
+		set parts to text items of s
+		set AppleScript's text item delimiters to " "
+		set s to parts as text
+	end repeat
 	set AppleScript's text item delimiters to ""
 	if (length of s) > maxLen then return (text 1 thru maxLen of s) & "…"
 	return s
@@ -337,12 +351,29 @@ on stopNow()
 end stopNow
 
 -- System Events starts every message with its own name (43 characters in German); without this the 80-character
--- shortening in errorTag keeps the prefix and cuts the useful part.
+-- shortening in errorTag keeps the prefix and cuts the useful part. The prefix is found by its shape, not its
+-- wording, so every system language is covered: "System Events" in the first kSEPrefixStart characters (after an
+-- opening quote such as „ or «), then the text up to the first colon (":" or the full-width "：") within
+-- kSEPrefixLength characters, then any spaces (French puts a no-break space before the colon and after it).
+-- A message with nothing after the prefix is kept whole.
 on stripSEPrefix(errMsg)
 	set s to errMsg as text
-	repeat with p in {"„System Events“ hat einen Fehler erhalten: ", "System Events got an error: "}
-		set px to p as text
-		if s starts with px and (length of s) > (length of px) then return text ((length of px) + 1) thru -1 of s
+	set nameAt to offset of "System Events" in s
+	if nameAt < 1 or nameAt > kSEPrefixStart then return s
+	set n to length of s
+	set lastColon to nameAt + kSEPrefixLength
+	if lastColon > n then set lastColon to n
+	repeat with i from (nameAt + 13) to lastColon
+		set c to character i of s
+		if c is ":" or c is (character id 65306) then
+			set j to i + 1
+			repeat while j ≤ n
+				if (character j of s) is not in {space, character id 160, character id 8239} then exit repeat
+				set j to j + 1
+			end repeat
+			if j > n then return s
+			return text j thru -1 of s
+		end if
 	end repeat
 	return s
 end stripSEPrefix
@@ -522,6 +553,8 @@ on environmentSummary()
 	return s
 end environmentSummary
 
+-- A failed write is passed on after the file is closed, so the caller never reports a file that was not written
+-- (hide-my-mail.applescript turns the error into "No diagnosis file was written").
 on writeReport(textLines, outPath)
 	set AppleScript's text item delimiters to linefeed
 	set body to textLines as text
@@ -529,10 +562,18 @@ on writeReport(textLines, outPath)
 	set f to open for access (POSIX file outPath) with write permission
 	try
 		set eof of f to 0
-		write body to f as «class utf8»
+		my writeBody(f, body)
+	on error errMsg number errNum
+		close access f
+		error errMsg number errNum
 	end try
 	close access f
 end writeReport
+
+-- The write itself, on its own so a test can make it fail.
+on writeBody(fileRef, body)
+	write body to fileRef as «class utf8»
+end writeBody
 
 ----------------------------------------------------------------------
 -- GUI: DUMP
