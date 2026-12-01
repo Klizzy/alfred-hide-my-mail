@@ -35,6 +35,11 @@ elif [[ "$out" == Created* && "$after" == *@* && "$after" != "$before" ]]; then
       echo "LIVE PARTIAL ($run): no search field, so nothing was searched. Delete the '$label' address in System Settings."
       exit 1
     fi
+    if [[ "$vout" == "Opened Hide My Email and typed"* ]]; then
+      # The query was typed, but the field could not be read back, so the search is unconfirmed: not a pass.
+      echo "LIVE PARTIAL ($run): typed, but the search field could not be read back. Delete the '$label' address in System Settings."
+      exit 1
+    fi
     [[ "$vout" == "Opened Hide My Email and searched for"* ]] || break
     echo "LIVE PASS ($run)"
     if [ "$run" = "repeat view" ]; then
